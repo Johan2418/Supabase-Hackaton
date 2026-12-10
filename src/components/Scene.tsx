@@ -1,0 +1,554 @@
+import { useEffect, useRef } from 'react'
+import { skyPalette, smoothstep } from '../lib/sky'
+import type { Constellation, HornEffect, PublicBoat } from '../lib/types'
+
+type Props = {
+  boats: PublicBoat[]
+  constellations: Constellation[]
+  getHour: () => number
+  myBoatId?: string | null
+  selectedId?: string | null
+  effects?: HornEffect[]
+  onSelect?: (boat: PublicBoat | null) => void
+  big?: boolean // big screen: larger sizes/labels
+}
+
+// ---------- deterministic hashing ----------
+function hash(str: string, seed: number): number {
+  let h = 2166136261 ^ seed
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  h ^= h >>> 13
+  h = Math.imul(h, 0x5bd1e995)
+  h ^= h >>> 15
+  return (h >>> 0) / 4294967295
+}
+
+const EFFECT_MS = 2800
+const ease = (t: number) => t * t * (3 - 2 * t)
+
+type Placed = { boat: PublicBoat; bx: number; by: number; s: number; sx: number; sy: number; sr: number; depth: number }
+
+// background stars (static, normalized)
+const BG_STARS = Array.from({ length: 140 }, (_, i) => ({
+  x: hash('bg' + i, 1),
+  y: hash('bg' + i, 2) * 0.55,
+  r: 0.4 + hash('bg' + i, 3) * 1.1,
+  p: hash('bg' + i, 4) * Math.PI * 2,
+}))
+
+// Coastline skyline windows (normalized)
+const WINDOWS = Array.from({ length: 26 }, (_, i) => ({
+  x: 0.04 + hash('w' + i, 1) * 0.38,
+  y: hash('w' + i, 2),
+  on: hash('w' + i, 3) > 0.35,
+}))
+
+export default function Scene({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big }: Props) {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const propsRef = useRef({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big })
+  propsRef.current = { boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big }
+  const placedRef = useRef<Placed[]>([])
+  const starnessRef = useRef(0)
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+
+    let W = 0
+    let H = 0
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      W = canvas.clientWidth
+      H = canvas.clientHeight
+      canvas.width = Math.round(W * dpr)
+      canvas.height = Math.round(H * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+    resize()
+    const ro = new ResizeObserver(resize)
+    ro.observe(canvas)
+
+    let shownHour = propsRef.current.getHour()
+    let last = performance.now()
+    let raf = 0
+
+    const frame = (now: number) => {
+      raf = requestAnimationFrame(frame)
+      const dt = Math.min(0.1, (now - last) / 1000)
+      last = now
+      const t = now / 1000
+      const p = propsRef.current
+
+      // smooth hour jumps (captain overrides) along the shortest circular path
+      const target = p.getHour()
+      const d = ((target - shownHour + 36) % 24) - 12
+      if (Math.abs(d) < 0.01) shownHour = target
+      else shownHour = (shownHour + d * Math.min(1, dt * 2.2) + 24) % 24
+      const hour = shownHour
+      const pal = skyPalette(hour)
+      starnessRef.current = pal.starness
+
+      const horizon = H * 0.6
+      const seaH = H - horizon
+      const unit = Math.max(9, Math.min(26, Math.min(W, H) / (p.big ? 32 : 26)))
+
+      // ---- sky ----
+      const g = ctx.createLinearGradient(0, 0, 0, horizon)
+      g.addColorStop(0, pal.top)
+      g.addColorStop(0.62, pal.mid)
+      g.addColorStop(1, pal.bot)
+      ctx.fillStyle = g
+      ctx.fillRect(0, 0, W, horizon + 1)
+
+      // background stars
+      const nightBg = Math.max(0, 1 - pal.dayness * 1.6) * (0.25 + 0.75 * pal.starness)
+      if (nightBg > 0.02) {
+        ctx.fillStyle = '#fff'
+        for (const s of BG_STARS) {
+          ctx.globalAlpha = nightBg * (0.45 + 0.4 * Math.sin(t * 1.3 + s.p))
+          ctx.fillRect(s.x * W, s.y * H, s.r, s.r)
+        }
+        ctx.globalAlpha = 1
+      }
+
+      // sun (6.1 -> 18.35)
+      const sunT = (hour - 6.1) / (18.35 - 6.1)
+      let lightX = -1
+      if (sunT > -0.06 && sunT < 1.06) {
+        const sx = W * (0.08 + 0.84 * sunT)
+        const sy = horizon - Math.sin(Math.PI * Math.min(1, Math.max(0, sunT))) * horizon * 0.78 + (sunT < 0 || sunT > 1 ? unit : 0)
+        const low = 1 - Math.sin(Math.PI * Math.min(1, Math.max(0, sunT)))
+        const r = unit * (1.3 + low * 0.5)
+        const glow = ctx.createRadialGradient(sx, sy, 0, sx, sy, r * 6)
+        glow.addColorStop(0, `rgba(255,${200 - low * 80},${120 - low * 60},0.55)`)
+        glow.addColorStop(1, 'rgba(255,180,90,0)')
+        ctx.fillStyle = glow
+        ctx.fillRect(sx - r * 6, sy - r * 6, r * 12, r * 12)
+        ctx.fillStyle = `rgb(255,${236 - low * 90},${170 - low * 110})`
+        ctx.beginPath()
+        ctx.arc(sx, sy, r, 0, Math.PI * 2)
+        ctx.fill()
+        lightX = sx
+      }
+
+      // moon (18.5 -> 5.9)
+      const moonT = (((hour - 18.5 + 24) % 24) / 11.4)
+      if (moonT >= 0 && moonT <= 1 && pal.dayness < 0.6) {
+        const mx = W * (0.88 - 0.7 * moonT)
+        const my = horizon - Math.sin(Math.PI * moonT) * horizon * 0.7
+        const r = unit * 0.95
+        const a = 1 - pal.dayness
+        const glow = ctx.createRadialGradient(mx, my, 0, mx, my, r * 5)
+        glow.addColorStop(0, `rgba(220,230,255,${0.25 * a})`)
+        glow.addColorStop(1, 'rgba(220,230,255,0)')
+        ctx.fillStyle = glow
+        ctx.fillRect(mx - r * 5, my - r * 5, r * 10, r * 10)
+        ctx.fillStyle = `rgba(244,241,222,${a})`
+        ctx.beginPath()
+        ctx.arc(mx, my, r, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.fillStyle = `rgba(200,196,180,${0.35 * a})`
+        ctx.beginPath()
+        ctx.arc(mx - r * 0.3, my - r * 0.2, r * 0.22, 0, Math.PI * 2)
+        ctx.arc(mx + r * 0.35, my + r * 0.3, r * 0.15, 0, Math.PI * 2)
+        ctx.fill()
+        if (lightX < 0) lightX = mx
+      }
+
+      // dusk/dawn horizon glow
+      if (pal.duskness > 0.01) {
+        const dg = ctx.createLinearGradient(0, horizon - H * 0.25, 0, horizon)
+        dg.addColorStop(0, 'rgba(255,120,60,0)')
+        dg.addColorStop(1, `rgba(255,110,60,${0.35 * pal.duskness})`)
+        ctx.fillStyle = dg
+        ctx.fillRect(0, horizon - H * 0.25, W, H * 0.25)
+      }
+
+      // ---- coastline (Manta: hills to the west, city + port, crane) ----
+      ctx.fillStyle = pal.land
+      ctx.beginPath()
+      ctx.moveTo(0, horizon + 2)
+      ctx.lineTo(0, horizon - H * 0.075)
+      ctx.quadraticCurveTo(W * 0.06, horizon - H * 0.105, W * 0.12, horizon - H * 0.07)
+      ctx.quadraticCurveTo(W * 0.16, horizon - H * 0.05, W * 0.2, horizon - H * 0.035)
+      // city blocks
+      const blocks = [0.03, 0.05, 0.028, 0.06, 0.04, 0.022, 0.045, 0.03, 0.018]
+      let bx = W * 0.2
+      for (let i = 0; i < blocks.length; i++) {
+        const bw = W * 0.024
+        ctx.lineTo(bx, horizon - H * blocks[i])
+        ctx.lineTo(bx + bw, horizon - H * blocks[i])
+        bx += bw
+      }
+      ctx.lineTo(bx, horizon - H * 0.012)
+      ctx.lineTo(W * 0.62, horizon - H * 0.006)
+      ctx.lineTo(W, horizon - H * 0.004)
+      ctx.lineTo(W, horizon + 2)
+      ctx.closePath()
+      ctx.fill()
+      // port pier + crane
+      const px = W * 0.5
+      ctx.fillRect(px, horizon - H * 0.008, W * 0.13, H * 0.008)
+      ctx.strokeStyle = pal.land
+      ctx.lineWidth = Math.max(1.5, W * 0.0025)
+      ctx.beginPath()
+      ctx.moveTo(px + W * 0.1, horizon - H * 0.006)
+      ctx.lineTo(px + W * 0.1, horizon - H * 0.07)
+      ctx.lineTo(px + W * 0.06, horizon - H * 0.055)
+      ctx.moveTo(px + W * 0.1, horizon - H * 0.07)
+      ctx.lineTo(px + W * 0.125, horizon - H * 0.06)
+      ctx.stroke()
+      // city lights
+      const lightsA = 1 - pal.dayness
+      if (lightsA > 0.05) {
+        ctx.fillStyle = `rgba(255,214,140,${0.8 * lightsA})`
+        for (const w of WINDOWS) {
+          if (!w.on) continue
+          ctx.fillRect(W * (0.2 + (w.x - 0.04) * 0.55), horizon - H * 0.004 - w.y * H * 0.03, 1.6, 1.6)
+        }
+      }
+
+      // ---- sea ----
+      const sg = ctx.createLinearGradient(0, horizon, 0, H)
+      sg.addColorStop(0, pal.sea)
+      sg.addColorStop(1, pal.seaDeep)
+      ctx.fillStyle = sg
+      ctx.fillRect(0, horizon, W, seaH)
+
+      // light reflection column
+      if (lightX >= 0) {
+        ctx.fillStyle = pal.dayness > 0.4 ? 'rgba(255,240,200,0.18)' : 'rgba(220,230,255,0.13)'
+        for (let i = 0; i < 14; i++) {
+          const yy = horizon + 4 + i * (seaH / 14)
+          const ww = unit * (0.6 + i * 0.25) * (0.7 + 0.3 * Math.sin(t * 2 + i))
+          ctx.fillRect(lightX - ww / 2, yy, ww, 2)
+        }
+      }
+
+      // waves
+      ctx.strokeStyle = pal.dayness > 0.4 ? 'rgba(255,255,255,0.16)' : 'rgba(170,190,255,0.09)'
+      ctx.lineWidth = 1
+      for (let row = 0; row < 7; row++) {
+        const yy = horizon + seaH * (0.08 + row * 0.14)
+        const amp = 1.5 + row * 0.8
+        const len = 40 + row * 18
+        ctx.beginPath()
+        for (let x = 0; x <= W; x += 12) {
+          const y = yy + Math.sin(x / len + t * (0.6 + row * 0.1) + row) * amp
+          if (x === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
+      }
+
+      // ---- place boats + stars ----
+      const placed: Placed[] = []
+      const e = ease(pal.starness)
+      for (const b of p.boats) {
+        const hx = hash(b.id, 11)
+        const depth = hash(b.id, 12)
+        const phase = hash(b.id, 13) * Math.PI * 2
+        const sizeF = 1 + Math.min(b.interest_count || 0, 12) * 0.04
+        const s = unit * (0.55 + 0.6 * depth) * sizeF
+        const x = W * (0.05 + 0.9 * hx) + Math.sin(t * 0.15 + phase) * unit * 0.6
+        const y = horizon + seaH * (0.1 + 0.75 * depth) + Math.sin(t * 1.5 + phase) * s * 0.12
+        const skyX = W * (0.05 + 0.9 * hash(b.id, 14))
+        const skyY = H * (0.05 + 0.45 * hash(b.id, 15))
+        const sr = (p.big ? 2.2 : 1.6) + Math.min(b.interest_count || 0, 15) * 0.22
+        placed.push({
+          boat: b,
+          bx: x,
+          by: y,
+          s,
+          sx: x + (skyX - x) * e,
+          sy: y - s * 1.4 + (skyY - (y - s * 1.4)) * e,
+          sr,
+          depth,
+        })
+      }
+      placedRef.current = placed
+      const byId = new Map(placed.map((q) => [q.boat.id, q]))
+
+      // twin ropes
+      ctx.setLineDash([3, 5])
+      ctx.lineWidth = 1
+      for (const q of placed) {
+        const tw = q.boat.twin_id ? byId.get(q.boat.twin_id) : undefined
+        if (!tw || q.boat.id > tw.boat.id) continue
+        if (pal.starness < 0.5) {
+          ctx.strokeStyle = `rgba(255,255,255,${0.18 * (1 - pal.starness)})`
+          ctx.beginPath()
+          ctx.moveTo(q.bx, q.by)
+          ctx.quadraticCurveTo((q.bx + tw.bx) / 2, Math.max(q.by, tw.by) + unit, tw.bx, tw.by)
+          ctx.stroke()
+        } else {
+          ctx.strokeStyle = `rgba(200,220,255,${0.14 * pal.starness})`
+          ctx.beginPath()
+          ctx.moveTo(q.sx, q.sy)
+          ctx.lineTo(tw.sx, tw.sy)
+          ctx.stroke()
+        }
+      }
+      ctx.setLineDash([])
+
+      // constellations
+      if (pal.starness > 0.05) {
+        const fleets = new Map<number, Placed[]>()
+        for (const q of placed) {
+          if (q.boat.fleet_id == null) continue
+          const arr = fleets.get(q.boat.fleet_id) ?? []
+          arr.push(q)
+          fleets.set(q.boat.fleet_id, arr)
+        }
+        const names = new Map(p.constellations.map((c) => [c.id, c.name]))
+        ctx.strokeStyle = `rgba(190,210,255,${0.32 * pal.starness})`
+        ctx.lineWidth = 1
+        ctx.textAlign = 'center'
+        ctx.font = `italic 500 ${p.big ? 17 : 12}px Fraunces, Georgia, serif`
+        for (const [fid, arr] of fleets) {
+          arr.sort((a, b) => a.sx - b.sx)
+          if (arr.length > 1) {
+            ctx.beginPath()
+            ctx.moveTo(arr[0].sx, arr[0].sy)
+            for (let i = 1; i < arr.length; i++) ctx.lineTo(arr[i].sx, arr[i].sy)
+            ctx.stroke()
+          }
+          const name = names.get(fid)
+          if (name && pal.starness > 0.3) {
+            let cx = 0
+            let minY = Infinity
+            for (const q of arr) {
+              cx += q.sx
+              minY = Math.min(minY, q.sy)
+            }
+            cx /= arr.length
+            ctx.fillStyle = `rgba(210,225,255,${0.75 * smoothstep(0.3, 1, pal.starness)})`
+            ctx.fillText(name, Math.min(W - 60, Math.max(60, cx)), Math.max(16, minY - 12))
+          }
+        }
+      }
+
+      // boats (back to front)
+      const sorted = placed.slice().sort((a, b) => a.depth - b.depth)
+      const boatAlpha = 1 - 0.5 * pal.starness
+      for (const q of sorted) {
+        drawBoat(ctx, q, t, boatAlpha, pal.lanternness, q.boat.id === p.myBoatId, q.boat.id === p.selectedId, unit)
+      }
+
+      // stars
+      if (pal.starness > 0.01) {
+        for (const q of placed) {
+          const tw = 0.72 + 0.28 * Math.sin(t * 2.2 + hash(q.boat.id, 16) * 20)
+          const a = pal.starness * tw
+          const r = q.sr * (0.8 + 0.2 * tw)
+          const glow = ctx.createRadialGradient(q.sx, q.sy, 0, q.sx, q.sy, r * 6)
+          glow.addColorStop(0, hexA(q.boat.color, 0.55 * a))
+          glow.addColorStop(1, hexA(q.boat.color, 0))
+          ctx.fillStyle = glow
+          ctx.fillRect(q.sx - r * 6, q.sy - r * 6, r * 12, r * 12)
+          ctx.fillStyle = `rgba(255,255,255,${a})`
+          ctx.beginPath()
+          ctx.arc(q.sx, q.sy, r, 0, Math.PI * 2)
+          ctx.fill()
+          // cross sparkle
+          ctx.strokeStyle = `rgba(255,255,255,${0.5 * a})`
+          ctx.lineWidth = 0.8
+          ctx.beginPath()
+          ctx.moveTo(q.sx - r * 3, q.sy)
+          ctx.lineTo(q.sx + r * 3, q.sy)
+          ctx.moveTo(q.sx, q.sy - r * 3)
+          ctx.lineTo(q.sx, q.sy + r * 3)
+          ctx.stroke()
+          if (q.boat.id === p.myBoatId || q.boat.id === p.selectedId) {
+            ctx.strokeStyle = `rgba(255,255,255,${0.7 * pal.starness})`
+            ctx.lineWidth = 1.2
+            ctx.beginPath()
+            ctx.arc(q.sx, q.sy, r * 4 + 2, 0, Math.PI * 2)
+            ctx.stroke()
+            if (q.boat.id === p.myBoatId && pal.starness > 0.5) {
+              ctx.fillStyle = `rgba(255,255,255,${0.9 * pal.starness})`
+              ctx.font = '600 11px Inter, system-ui, sans-serif'
+              ctx.textAlign = 'center'
+              ctx.fillText('Tú', q.sx, q.sy + r * 4 + 14)
+            }
+          }
+          if (p.big && pal.starness > 0.6) {
+            ctx.fillStyle = `rgba(230,236,255,${0.55 * pal.starness})`
+            ctx.font = '500 12px Inter, system-ui, sans-serif'
+            ctx.textAlign = 'center'
+            ctx.fillText(q.boat.display_name, q.sx, q.sy + r * 4 + 12)
+          }
+        }
+      }
+
+      // horn effects
+      const effs = p.effects ?? []
+      const nowMs = Date.now()
+      for (const ef of effs) {
+        const age = nowMs - ef.t0
+        if (age < 0 || age > EFFECT_MS) continue
+        const q = byId.get(ef.to_boat)
+        if (!q) continue
+        const night = pal.starness > 0.5
+        const cx = night ? q.sx : q.bx
+        const cy = night ? q.sy : q.by - q.s * 0.6
+        const k = age / EFFECT_MS
+        for (let i = 0; i < 3; i++) {
+          const kk = (k * 1.6 - i * 0.22)
+          if (kk <= 0 || kk >= 1) continue
+          ctx.strokeStyle = night ? `rgba(255,240,180,${1 - kk})` : `rgba(255,255,255,${1 - kk})`
+          ctx.lineWidth = 2
+          ctx.beginPath()
+          ctx.arc(cx, cy, unit * (0.6 + kk * (p.big ? 5 : 3.5)), 0, Math.PI * 2)
+          ctx.stroke()
+        }
+        ctx.globalAlpha = 1 - smoothstep(0.65, 1, k)
+        ctx.fillStyle = '#fff'
+        ctx.font = `800 ${p.big ? 30 : 18}px Inter, system-ui, sans-serif`
+        ctx.textAlign = 'center'
+        ctx.shadowColor = 'rgba(0,0,0,0.5)'
+        ctx.shadowBlur = 8
+        ctx.fillText(ef.kind === 'wink' ? 'Guiño ✦' : '¡Bocinazo!', cx, cy - unit * 1.6 - k * unit * 2)
+        ctx.shadowBlur = 0
+        ctx.globalAlpha = 1
+      }
+    }
+    raf = requestAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(raf)
+      ro.disconnect()
+    }
+  }, [])
+
+  const handlePointer = (ev: React.PointerEvent<HTMLCanvasElement>) => {
+    const onSelect = propsRef.current.onSelect
+    if (!onSelect) return
+    const rect = ev.currentTarget.getBoundingClientRect()
+    const x = ev.clientX - rect.left
+    const y = ev.clientY - rect.top
+    const night = starnessRef.current > 0.5
+    let best: Placed | null = null
+    let bestD = Infinity
+    for (const q of placedRef.current) {
+      const px = night ? q.sx : q.bx
+      const py = night ? q.sy : q.by - q.s * 0.6
+      const d = Math.hypot(px - x, py - y)
+      const lim = Math.max(28, (night ? q.sr * 5 : q.s * 1.4) + 10)
+      if (d < lim && d < bestD) {
+        best = q
+        bestD = d
+      }
+    }
+    onSelect(best ? best.boat : null)
+  }
+
+  return <canvas ref={canvasRef} className="scene" onPointerUp={handlePointer} />
+}
+
+function hexA(hex: string, a: number): string {
+  const n = parseInt((hex || '#ffffff').replace('#', '').slice(0, 6), 16) || 0xffffff
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+function drawBoat(
+  ctx: CanvasRenderingContext2D,
+  q: Placed,
+  t: number,
+  alpha: number,
+  lantern: number,
+  mine: boolean,
+  selected: boolean,
+  unit: number,
+) {
+  const { bx: x, by: y, s } = q
+  const color = q.boat.color || '#ffffff'
+  const tilt = Math.sin(t * 1.3 + q.depth * 9) * 0.06
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.translate(x, y)
+  ctx.rotate(tilt)
+
+  // reflection
+  ctx.fillStyle = hexA(color, 0.18)
+  ctx.fillRect(-s * 0.7, s * 0.28, s * 1.4, s * 0.25)
+
+  // hull
+  ctx.fillStyle = '#2a1d18'
+  ctx.beginPath()
+  ctx.moveTo(-s, 0)
+  ctx.lineTo(s, 0)
+  ctx.lineTo(s * 0.7, s * 0.32)
+  ctx.lineTo(-s * 0.7, s * 0.32)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = color
+  ctx.fillRect(-s * 0.95, -s * 0.02, s * 1.9, s * 0.08)
+
+  // mast
+  ctx.strokeStyle = '#e8e0d0'
+  ctx.lineWidth = Math.max(1, s * 0.07)
+  ctx.beginPath()
+  ctx.moveTo(0, 0)
+  ctx.lineTo(0, -s * 1.5)
+  ctx.stroke()
+
+  // sails
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.moveTo(s * 0.06, -s * 1.45)
+  ctx.lineTo(s * 0.06, -s * 0.12)
+  ctx.lineTo(s * 0.85, -s * 0.12)
+  ctx.closePath()
+  ctx.fill()
+  ctx.fillStyle = hexA(color, 0.75)
+  ctx.beginPath()
+  ctx.moveTo(-s * 0.06, -s * 1.15)
+  ctx.lineTo(-s * 0.06, -s * 0.12)
+  ctx.lineTo(-s * 0.6, -s * 0.12)
+  ctx.closePath()
+  ctx.fill()
+
+  // lantern
+  if (lantern > 0.01) {
+    const fl = 0.85 + 0.15 * Math.sin(t * 9 + q.depth * 30)
+    const la = lantern * fl
+    const ly = -s * 0.55
+    const gr = ctx.createRadialGradient(-s * 0.18, ly, 0, -s * 0.18, ly, s * 1.3)
+    gr.addColorStop(0, `rgba(255,200,90,${0.75 * la})`)
+    gr.addColorStop(1, 'rgba(255,170,60,0)')
+    ctx.fillStyle = gr
+    ctx.fillRect(-s * 1.5, ly - s * 1.3, s * 2.6, s * 2.6)
+    ctx.fillStyle = `rgba(255,236,170,${la})`
+    ctx.beginPath()
+    ctx.arc(-s * 0.18, ly, Math.max(1.5, s * 0.1), 0, Math.PI * 2)
+    ctx.fill()
+    // water reflection
+    ctx.fillStyle = `rgba(255,190,90,${0.25 * la})`
+    ctx.fillRect(-s * 0.25, s * 0.38, s * 0.14, s * 0.9)
+  }
+  ctx.restore()
+
+  if (mine || selected) {
+    ctx.save()
+    ctx.globalAlpha = Math.max(alpha, 0.6)
+    ctx.strokeStyle = mine ? 'rgba(255,255,255,0.9)' : 'rgba(255,240,180,0.9)'
+    ctx.lineWidth = 1.5
+    ctx.setLineDash([4, 4])
+    ctx.beginPath()
+    ctx.ellipse(x, y - s * 0.5, s * 1.4, s * 1.3, 0, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    if (mine) {
+      ctx.fillStyle = '#fff'
+      ctx.font = `700 ${Math.max(11, unit * 0.6)}px Inter, system-ui, sans-serif`
+      ctx.textAlign = 'center'
+      ctx.fillText('Tú', x, y - s * 1.95)
+    }
+    ctx.restore()
+  }
+}
