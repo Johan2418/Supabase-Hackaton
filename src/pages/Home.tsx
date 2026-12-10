@@ -261,6 +261,11 @@ export default function Home() {
         <div className="landing" ref={landingRef}>
           <h1 className="title">Del Puerto al Cielo</h1>
           <p className="tagline">Llegas como barco, te vas como estrella.</p>
+          <ul className="intro">
+            <li><span aria-hidden="true">⛵</span> Cuenta en una frase qué estás construyendo hoy y zarpa en el mar de Manta.</li>
+            <li><span aria-hidden="true">🎣</span> Descubre otros proyectos: pesca ideas, dales tu interés y tócales la bocina.</li>
+            <li><span aria-hidden="true">⭐</span> Al caer el sol, tu barco sube al cielo y forma una constelación con proyectos parecidos al tuyo.</li>
+          </ul>
           <button className="btn-primary big" onClick={embark} disabled={step === 'loading'}>
             {step === 'loading' ? 'Preparando el muelle…' : 'Zarpa tu barco'}
           </button>
