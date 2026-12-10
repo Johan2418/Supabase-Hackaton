@@ -138,7 +138,7 @@ export default function FishingOverlay({
       {phase !== 'idle' && (
         <div className={`fishing-overlay ${phase}`} aria-hidden="true">
           <svg className="fishing-line" viewBox="0 0 100 100" preserveAspectRatio="none">
-            <path d="M 88 100 Q 70 55 50 48" />
+            <path d="M 88 100 Q 74 66 50 75" />
           </svg>
           <div className="fishing-bobber" />
           {phase === 'bite' && (
