@@ -155,3 +155,19 @@ textarea:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 
 .feed-item.interest { border-color: rgba(255, 220, 140, .5); }
 .feed-icon { font-size: 1.2em; }
 @keyframes feedin { from { transform: translateX(-24px); opacity: 0 } to { transform: none } }
+
+/* constellations: legend (big screen) + mates (card) */
+.screen-legend {
+  position: absolute; top: calc(4vh + clamp(5rem, 9vw, 8rem)); right: 4vw; max-width: 26vw; pointer-events: none;
+  background: rgba(8, 14, 36, 0.5); border: 1px solid var(--glass-border); border-radius: 18px; padding: 14px 20px;
+  backdrop-filter: blur(10px); animation: feedin .6s ease-out;
+}
+.legend-title { font-family: Fraunces, Georgia, serif; font-style: italic; color: var(--muted); font-size: clamp(.9rem, 1.1vw, 1.2rem); margin-bottom: 6px; }
+.screen-legend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.screen-legend li { display: flex; justify-content: space-between; gap: 16px; align-items: baseline; font-size: clamp(1rem, 1.3vw, 1.45rem); }
+.legend-name { font-family: Fraunces, Georgia, serif; font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend-n { color: var(--muted); font-variant-numeric: tabular-nums; font-size: .85em; }
+.screen-legend li.pulse .legend-name { color: #ffeec4; text-shadow: 0 0 14px rgba(255, 220, 140, .9); animation: legendpulse 1.1s ease-in-out 3; }
+@keyframes legendpulse { 50% { transform: scale(1.06); } }
+.feed-item.constellation { border-color: rgba(190, 210, 255, .55); font-family: Fraunces, Georgia, serif; font-style: italic; }
+.mates { font-size: .85rem; color: var(--muted); line-height: 1.35; }

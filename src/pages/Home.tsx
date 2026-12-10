@@ -11,7 +11,7 @@ import { BOAT_COLORS, HORN_COOLDOWN_S, INTERACT_REASONS, type HarborEvent, type 
 type Step = 'landing' | 'loading' | 'form' | 'sea'
 
 export default function Home() {
-  const { boats, constellations, refetch } = useBoats()
+  const { boats, constellations, renamedAt, refetch } = useBoats()
   const { getHour, hour } = useSky()
   const [session, setSession] = useState<Session | null>(null)
   const [myBoat, setMyBoat] = useState<MyBoat | null>(null)
@@ -181,12 +181,17 @@ export default function Home() {
   if (import.meta.env.DEV) document.body.dataset.myBoatId = myBoat?.id ?? ''
   const selectedIsMine = !!(selected && myBoat && selected.id === myBoat.id)
   const liveSelected = selected ? boats.find((b) => b.id === selected.id) ?? selected : null
+  const fleetMates =
+    liveSelected?.fleet_id != null
+      ? boats.filter((b) => b.fleet_id === liveSelected.fleet_id && b.id !== liveSelected.id).map((b) => b.display_name)
+      : []
 
   return (
     <div className="page">
       <Scene
         boats={boats}
         constellations={constellations}
+        renamedAt={renamedAt}
         getHour={getHour}
         myBoatId={myBoat?.id}
         selectedId={liveSelected?.id}
@@ -231,6 +236,7 @@ export default function Home() {
                 boat={myBoat}
                 pub={liveSelected}
                 fleetName={constellations.find((c) => c.id === liveSelected.fleet_id)?.name}
+                fleetMates={fleetMates}
                 twin={boats.find((b) => b.id === liveSelected.twin_id)}
                 onSeeTwin={(tw) => setSelected(tw)}
                 onSaved={async (msg) => {
@@ -246,6 +252,7 @@ export default function Home() {
               <BoatCard
                 boat={liveSelected}
                 fleetName={constellations.find((c) => c.id === liveSelected.fleet_id)?.name}
+                fleetMates={fleetMates}
                 twinName={boats.find((b) => b.id === liveSelected.twin_id)?.display_name}
                 day={isDay(hour)}
                 onInterest={() => interact(liveSelected, 'interest')}
@@ -319,6 +326,7 @@ function ColorPicker({ value, onChange }: { value: string; onChange: (c: string)
 function BoatCard({
   boat,
   fleetName,
+  fleetMates,
   twinName,
   day,
   onInterest,
@@ -326,6 +334,7 @@ function BoatCard({
 }: {
   boat: PublicBoat
   fleetName?: string
+  fleetMates?: string[]
   twinName?: string
   day: boolean
   onInterest: () => void
@@ -341,6 +350,7 @@ function BoatCard({
       {boat.description_en ? <p className="desc">{boat.description_en}</p> : <p className="desc muted">Aún sin bautizar…</p>}
       <div className="meta">
         {fleetName && <span>Constelación: {fleetName}</span>}
+        <Mates names={fleetMates} />
         {twinName && <span>Barco gemelo: {twinName}</span>}
         <span>
           {boat.interest_count} interesados · {boat.horn_count} bocinazos
@@ -362,6 +372,7 @@ function MyBoatCard({
   boat,
   pub,
   fleetName,
+  fleetMates,
   twin,
   onSeeTwin,
   onSaved,
@@ -371,6 +382,7 @@ function MyBoatCard({
   boat: MyBoat
   pub: PublicBoat
   fleetName?: string
+  fleetMates?: string[]
   twin?: PublicBoat
   onSeeTwin: (twin: PublicBoat) => void
   onSaved: (msg: string) => void
@@ -432,6 +444,7 @@ function MyBoatCard({
       )}
       <div className="meta">
         <span>{fleetName ? `Tu flota: ${fleetName} ✦` : 'Aún sin constelación'}</span>
+        <Mates names={fleetMates} />
         <span>
           {pub.interest_count} interesados · {pub.horn_count} bocinazos
         </span>
@@ -448,5 +461,17 @@ function MyBoatCard({
         </label>
       </div>
     </>
+  )
+}
+
+function Mates({ names }: { names?: string[] }) {
+  if (!names || !names.length) return null
+  const shown = names.slice(0, 8)
+  const more = names.length - shown.length
+  return (
+    <span className="mates">
+      Junto a: {shown.join(' · ')}
+      {more > 0 ? ` y ${more} más` : ''}
+    </span>
   )
 }

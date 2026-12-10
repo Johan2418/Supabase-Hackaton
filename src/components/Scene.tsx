@@ -11,7 +11,31 @@ type Props = {
   effects?: HornEffect[]
   onSelect?: (boat: PublicBoat | null) => void
   big?: boolean // big screen: larger sizes/labels
+  /** constellation id -> ms timestamp of last rename (pulse highlight) */
+  renamedAt?: Record<number, number>
 }
+
+// ---------- constellation model (rebuilt only when data/size changes) ----------
+type Fleet = {
+  fid: number
+  name: string
+  ids: string[]
+  sig: string
+  edges: Array<[number, number]> // indices into ids, Prim order (stroke grows along it)
+  line: string // tinted rgb triplet "r,g,b"
+  drawStart: number
+  pulseAt: number
+}
+type Model = {
+  boats: PublicBoat[]
+  cons: Constellation[]
+  W: number
+  H: number
+  targets: Map<string, { x: number; y: number }>
+  fleets: Fleet[]
+}
+const LINE_MS = 1500
+const PULSE_MS = 4500
 
 // ---------- deterministic hashing ----------
 function hash(str: string, seed: number): number {
@@ -50,10 +74,10 @@ const WINDOWS = Array.from({ length: 26 }, (_, i) => ({
   on: hash('w' + i, 3) > 0.35,
 }))
 
-export default function Scene({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big }: Props) {
+export default function Scene({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const propsRef = useRef({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big })
-  propsRef.current = { boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big }
+  const propsRef = useRef({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt })
+  propsRef.current = { boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt }
   const placedRef = useRef<Placed[]>([])
   const starnessRef = useRef(0)
 
@@ -78,6 +102,9 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
     ro.observe(canvas)
 
     let shownHour = propsRef.current.getHour()
+    let model: Model | null = null
+    let wasLit = false // starness above the "draw constellations" threshold last frame
+    const skyPos = new Map<string, { x: number; y: number }>() // tweened sky positions (px)
     let last = performance.now()
     let raf = 0
 
@@ -252,6 +279,25 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
         ctx.stroke()
       }
 
+      // ---- constellation model: fleet-clustered sky targets + MST, rebuilt on data/size change ----
+      if (!model || model.boats !== p.boats || model.cons !== p.constellations || model.W !== W || model.H !== H) {
+        model = buildModel(p.boats, p.constellations, W, H, horizon, small, model, now)
+      }
+      const lit = pal.starness > 0.6
+      if (lit && !wasLit) for (const f of model.fleets) f.drawStart = now
+      wasLit = lit
+      const ra = p.renamedAt
+      if (ra) {
+        for (const f of model.fleets) {
+          const at = ra[f.fid]
+          if (at && at !== f.pulseAt) {
+            f.pulseAt = at
+            f.drawStart = now // re-draw the lines when a constellation is (re)named
+          }
+        }
+      }
+      const tweenK = 1 - Math.exp(-dt * 1.8)
+
       // ---- place boats + stars ----
       const placed: Placed[] = []
       const e = ease(pal.starness)
@@ -266,8 +312,17 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
         const margin = small ? 0.09 : 0.05
         const x = W * (margin + (1 - 2 * margin) * hx) + Math.sin(t * 0.15 + phase) * unit * 0.5
         const y = horizon + s * 1.6 + (seaH - s * 1.6) * (small ? 0.04 + 0.7 * depth : 0.06 + 0.78 * depth) + Math.sin(t * 1.5 + phase) * s * 0.12
-        const skyX = W * (0.06 + 0.88 * frac(0.25 + n * R2_A2))
-        const skyY = horizon * (0.08 + 0.78 * frac(0.75 + n * R2_A1))
+        const tg = model.targets.get(b.id)!
+        let cur = skyPos.get(b.id)
+        if (!cur) {
+          cur = { x: tg.x, y: tg.y }
+          skyPos.set(b.id, cur)
+        } else {
+          cur.x += (tg.x - cur.x) * tweenK
+          cur.y += (tg.y - cur.y) * tweenK
+        }
+        const skyX = cur.x
+        const skyY = cur.y
         const sr = ((p.big ? 2.2 : 1.6) + Math.min(b.interest_count || 0, 15) * 0.4) * (small ? 1.25 : 1)
         placed.push({
           boat: b,
@@ -325,41 +380,70 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
       }
       ctx.setLineDash([])
 
-      // constellations
-      if (pal.starness > 0.05) {
-        const fleets = new Map<number, Placed[]>()
-        for (const q of placed) {
-          if (q.boat.fleet_id == null) continue
-          const arr = fleets.get(q.boat.fleet_id) ?? []
-          arr.push(q)
-          fleets.set(q.boat.fleet_id, arr)
-        }
-        const names = new Map(p.constellations.map((c) => [c.id, c.name]))
-        ctx.strokeStyle = `rgba(190,210,255,${0.32 * pal.starness})`
-        ctx.lineWidth = 1
+      // constellations: MST lines (stroke grows), tinted glow, serif labels
+      if (pal.starness > 0.3 && model.fleets.length) {
+        const vis = smoothstep(0.3, 0.75, pal.starness)
+        const nowMs = Date.now()
+        ctx.lineCap = 'round'
         ctx.textAlign = 'center'
-        ctx.font = `italic 500 ${p.big ? 17 : 12}px Fraunces, Georgia, serif`
-        for (const [fid, arr] of fleets) {
-          arr.sort((a, b) => a.sx - b.sx)
-          if (arr.length > 1) {
-            ctx.beginPath()
-            ctx.moveTo(arr[0].sx, arr[0].sy)
-            for (let i = 1; i < arr.length; i++) ctx.lineTo(arr[i].sx, arr[i].sy)
-            ctx.stroke()
+        for (const f of model.fleets) {
+          const pulse = f.pulseAt && nowMs - f.pulseAt < PULSE_MS ? 1 - (nowMs - f.pulseAt) / PULSE_MS : 0
+          const pts: Placed[] = []
+          for (const id of f.ids) {
+            const q = byId.get(id)
+            if (q) pts.push(q)
           }
-          const name = names.get(fid)
-          if (name && pal.starness > 0.3) {
+          if (!pts.length) continue
+          const prog = Math.min(1, (now - f.drawStart) / LINE_MS)
+          const ne = f.edges.length
+          if (ne && pts.length === f.ids.length) {
+            const grow = prog * ne
+            // 2 passes max: soft wide glow + crisp core
+            for (let pass = 0; pass < 2; pass++) {
+              const glow = pass === 0
+              const a = glow ? (0.16 + 0.3 * pulse) * vis : (0.55 + 0.4 * pulse) * vis
+              ctx.strokeStyle = glow ? `rgba(${f.line},${a})` : `rgba(235,242,255,${a})`
+              ctx.lineWidth = glow ? (p.big ? 7 : 5) + pulse * 6 : (p.big ? 1.6 : 1.2) + pulse
+              ctx.beginPath()
+              for (let i = 0; i < ne; i++) {
+                const k = Math.min(1, grow - i)
+                if (k <= 0) break
+                const A = pts[f.edges[i][0]]
+                const B = pts[f.edges[i][1]]
+                ctx.moveTo(A.sx, A.sy)
+                ctx.lineTo(A.sx + (B.sx - A.sx) * k, A.sy + (B.sy - A.sy) * k)
+              }
+              ctx.stroke()
+            }
+          }
+          if (f.name && pal.starness > 0.45) {
             let cx = 0
             let minY = Infinity
-            for (const q of arr) {
+            for (const q of pts) {
               cx += q.sx
-              minY = Math.min(minY, q.sy)
+              minY = Math.min(minY, q.sy - q.sr * 4)
             }
-            cx /= arr.length
-            ctx.fillStyle = `rgba(210,225,255,${0.75 * smoothstep(0.3, 1, pal.starness)})`
-            ctx.fillText(name, Math.min(W - 60, Math.max(60, cx)), Math.max(16, minY - 12))
+            cx /= pts.length
+            const fs = (p.big ? 26 : 14) * (1 + 0.25 * pulse)
+            const la = smoothstep(0.45, 0.9, pal.starness) * Math.min(1, 0.35 + prog) * (0.85 + 0.15 * pulse)
+            const lx = Math.min(W - 70, Math.max(70, cx))
+            const ly = Math.max(fs + 8, minY - (p.big ? 14 : 8))
+            if (pulse > 0) {
+              const gr = fs * 4
+              const g2 = ctx.createRadialGradient(lx, ly - fs * 0.35, 0, lx, ly - fs * 0.35, gr)
+              g2.addColorStop(0, `rgba(${f.line},${0.45 * pulse})`)
+              g2.addColorStop(1, `rgba(${f.line},0)`)
+              ctx.fillStyle = g2
+              ctx.fillRect(lx - gr, ly - fs * 0.35 - gr, gr * 2, gr * 2)
+            }
+            ctx.font = `italic 500 ${fs | 0}px Fraunces, Georgia, serif`
+            ctx.fillStyle = `rgba(4,8,24,${0.55 * la})`
+            ctx.fillText(f.name, lx + 1, ly + 1.5)
+            ctx.fillStyle = pulse > 0 ? `rgba(255,240,200,${la})` : `rgba(226,234,255,${la})`
+            ctx.fillText(f.name, lx, ly)
           }
         }
+        ctx.lineCap = 'butt'
       }
 
       // boats (back to front)
@@ -649,4 +733,108 @@ function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, k: n
     ctx.quadraticCurveTo(px, py, px, py - r * 2)
     ctx.fill()
   }
+}
+
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt((hex || '#ffffff').replace('#', '').slice(0, 6), 16)
+  const v = Number.isFinite(n) ? n : 0xffffff
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255]
+}
+
+/** Deterministic sky targets: fleets cluster around a centroid (R2 seq of fleet_id), each boat offset by hash(id). */
+function buildModel(
+  boats: PublicBoat[],
+  cons: Constellation[],
+  W: number,
+  H: number,
+  horizon: number,
+  small: boolean,
+  prev: Model | null,
+  now: number,
+): Model {
+  const groups = new Map<number, PublicBoat[]>()
+  for (const b of boats) {
+    if (b.fleet_id == null) continue
+    const g = groups.get(b.fleet_id)
+    if (g) g.push(b)
+    else groups.set(b.fleet_id, [b])
+  }
+  const names = new Map(cons.map((c) => [c.id, c.name]))
+  const prevF = new Map((prev?.fleets ?? []).map((f) => [f.fid, f]))
+  const targets = new Map<string, { x: number; y: number }>()
+  const m = Math.min(W, horizon)
+  const top = small ? 0.2 : 0.2
+  const fleets: Fleet[] = []
+
+  for (const b of boats) {
+    const n = Number(b.boat_no) || Math.floor(hash(b.id, 10) * 1000)
+    const g = b.fleet_id == null ? undefined : groups.get(b.fleet_id)
+    if (!g || g.length < 2) {
+      targets.set(b.id, { x: W * (0.06 + 0.88 * frac(0.25 + n * R2_A2)), y: horizon * (0.08 + 0.78 * frac(0.75 + n * R2_A1)) })
+      continue
+    }
+    const fid = b.fleet_id as number
+    const R = Math.min(m * 0.24, m * (0.07 + 0.03 * Math.sqrt(g.length)))
+    const cxN = frac(0.37 + fid * R2_A1 + hash(String(fid), 31) * 0.05)
+    const cyN = frac(0.61 + fid * R2_A2)
+    const cx = Math.min(W - R - 24, Math.max(R + 24, W * (0.08 + 0.84 * cxN)))
+    const cy = Math.min(horizon * 0.85 - R, Math.max(horizon * top + R, horizon * (top + (0.85 - top) * cyN)))
+    const ang = hash(b.id, 21) * Math.PI * 2
+    const rad = R * (0.3 + 0.7 * Math.sqrt(hash(b.id, 22)))
+    targets.set(b.id, { x: cx + Math.cos(ang) * rad, y: cy + Math.sin(ang) * rad * 0.85 })
+  }
+
+  for (const [fid, g] of groups) {
+    if (g.length < 2) continue
+    g.sort((a, b) => (a.id < b.id ? -1 : 1))
+    const ids = g.map((b) => b.id)
+    const name = names.get(fid) ?? ''
+    const sig = ids.join(',') + '|' + name
+    // Prim's MST on targets (O(n^2), n is small)
+    const pts = ids.map((id) => targets.get(id)!)
+    const inTree = new Array(pts.length).fill(false)
+    const dist = new Array(pts.length).fill(Infinity)
+    const from = new Array(pts.length).fill(-1)
+    const edges: Array<[number, number]> = []
+    dist[0] = 0
+    for (let it = 0; it < pts.length; it++) {
+      let u = -1
+      for (let i = 0; i < pts.length; i++) if (!inTree[i] && (u < 0 || dist[i] < dist[u])) u = i
+      inTree[u] = true
+      if (from[u] >= 0) edges.push([from[u], u])
+      for (let v = 0; v < pts.length; v++) {
+        if (inTree[v]) continue
+        const d = (pts[u].x - pts[v].x) ** 2 + (pts[u].y - pts[v].y) ** 2
+        if (d < dist[v]) {
+          dist[v] = d
+          from[v] = u
+        }
+      }
+    }
+    let r = 0
+    let gg = 0
+    let bb = 0
+    for (const b of g) {
+      const c = hexRgb(b.color)
+      r += c[0]
+      gg += c[1]
+      bb += c[2]
+    }
+    const k = g.length
+    const line = `${Math.round((r / k) * 0.6 + 200 * 0.4)},${Math.round((gg / k) * 0.6 + 215 * 0.4)},${Math.round((bb / k) * 0.6 + 255 * 0.4)}`
+    const old = prevF.get(fid)
+    const same = old && old.sig === sig
+    fleets.push({
+      fid,
+      name,
+      ids,
+      sig,
+      edges,
+      line,
+      // keep the animation if only the size changed; restart it when membership or name changes
+      drawStart: same || (old && old.ids.join(',') === ids.join(',')) ? old!.drawStart : now,
+      pulseAt: old?.pulseAt ?? 0,
+    })
+  }
+  return { boats, cons, W, H, targets, fleets }
 }

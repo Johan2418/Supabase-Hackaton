@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import Scene from '../components/Scene'
 import HarborFeed, { type FeedItem } from '../components/HarborFeed'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
-import { formatHour, isOverrideActive } from '../lib/sky'
+import { formatHour, isOverrideActive, skyPalette } from '../lib/sky'
 import type { HarborEvent, HornEffect } from '../lib/types'
 
 export function describeEvent(p: HarborEvent, nameOf: (id: string) => string): string {
@@ -17,11 +17,13 @@ export function describeEvent(p: HarborEvent, nameOf: (id: string) => string): s
 }
 
 export default function Screen() {
-  const { boats, constellations, refetch } = useBoats()
-  const { getHour, hour, skyState } = useSky()
-  const [effects, setEffects] = useState<HornEffect[]>([])
   const [feed, setFeed] = useState<FeedItem[]>([])
   const feedId = useRef(0)
+  const { boats, constellations, renamedAt, refetch } = useBoats((r) => {
+    setFeed((prev) => [...prev.slice(-9), { id: ++feedId.current, text: `Nueva constelación: ${r.name}`, t0: r.t0, kind: 'constellation' }])
+  })
+  const { getHour, hour, skyState } = useSky()
+  const [effects, setEffects] = useState<HornEffect[]>([])
   const [qr, setQr] = useState<string>('')
   const url = window.location.origin
   const boatsRef = useRef(boats)
@@ -46,11 +48,21 @@ export default function Screen() {
   }, [url])
 
   const override = isOverrideActive(skyState)
-  const stars = constellations.length
+  const night = skyPalette(hour).starness > 0.5
+  const legend = useMemo(() => {
+    const counts = new Map<number, number>()
+    for (const b of boats) if (b.fleet_id != null) counts.set(b.fleet_id, (counts.get(b.fleet_id) ?? 0) + 1)
+    return constellations
+      .filter((c) => c.name && (counts.get(c.id) ?? 0) >= 2)
+      .map((c) => ({ id: c.id, name: c.name, n: counts.get(c.id) ?? 0 }))
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 8)
+  }, [boats, constellations])
+  const stars = legend.length
 
   return (
     <div className="page screen">
-      <Scene boats={boats} constellations={constellations} getHour={getHour} effects={effects} big />
+      <Scene boats={boats} constellations={constellations} getHour={getHour} effects={effects} renamedAt={renamedAt} big />
       <div className="screen-title">
         <h1 className="title">Del Puerto al Cielo</h1>
         <p className="tagline">Llegas como barco, te vas como estrella.</p>
@@ -59,6 +71,19 @@ export default function Screen() {
         <div className="clock">{formatHour(hour)}</div>
         <div className="clock-sub">{override ? 'Cielo acelerado' : 'Hora de Manta'}</div>
       </div>
+      {night && legend.length > 0 && (
+        <div className="screen-legend">
+          <div className="legend-title">Constelaciones de esta noche</div>
+          <ul>
+            {legend.map((c) => (
+              <li key={c.id} className={Date.now() - (renamedAt[c.id] ?? 0) < 4500 ? 'pulse' : ''}>
+                <span className="legend-name">{c.name}</span>
+                <span className="legend-n">{c.n}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="screen-qr">
         {qr && <img src={qr} alt="QR para zarpar" />}
         <div className="qr-cap">Escanea y zarpa tu barco</div>

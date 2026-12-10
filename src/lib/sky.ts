@@ -23,8 +23,18 @@ export function isOverrideActive(state: SkyState | null | undefined, nowMs: numb
   return true
 }
 
+// Dev-only: `?hour=21` freezes the sky at that Ecuador hour (never in production builds).
+const DEV_HOUR: number | null = (() => {
+  if (!import.meta.env.DEV || typeof window === 'undefined') return null
+  const raw = new URLSearchParams(window.location.search).get('hour')
+  if (raw == null || raw === '') return null
+  const n = Number(raw)
+  return Number.isFinite(n) ? ((n % 24) + 24) % 24 : null
+})()
+
 /** Contract formula: override (until expires_at) else real Ecuador hour. */
 export function skyHour(state: SkyState | null | undefined, nowMs: number = Date.now()): number {
+  if (DEV_HOUR != null) return DEV_HOUR
   if (state && isOverrideActive(state, nowMs)) {
     const base = Number(state.base_hour ?? 0)
     const speed = Number(state.speed ?? 0)
