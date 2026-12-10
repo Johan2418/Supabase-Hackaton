@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import Scene from '../components/Scene'
+import Scene, { type Rect } from '../components/Scene'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
@@ -16,6 +16,33 @@ export default function Home() {
   const [session, setSession] = useState<Session | null>(null)
   const [myBoat, setMyBoat] = useState<MyBoat | null>(null)
   const [step, setStep] = useState<Step>('landing')
+  // landing text/CTA rects (viewport px) so the night sky lays constellations around them
+  const landingRef = useRef<HTMLDivElement>(null)
+  const [reserved, setReserved] = useState<Rect[] | undefined>(undefined)
+  const showLanding = step === 'landing' || step === 'loading'
+  useLayoutEffect(() => {
+    const el = landingRef.current
+    if (!showLanding || !el) {
+      setReserved(undefined)
+      return
+    }
+    const measure = () =>
+      setReserved(
+        Array.from(el.children).map((c) => {
+          const r = c.getBoundingClientRect()
+          return { x: r.left, y: r.top, w: r.width, h: r.height }
+        }),
+      )
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    window.addEventListener('resize', measure)
+    document.fonts?.ready.then(measure)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [showLanding])
   const [selected, setSelected] = useState<PublicBoat | null>(null)
   const [effects, setEffects] = useState<HornEffect[]>([])
   const [toast, setToast] = useState<string | null>(null)
@@ -197,10 +224,11 @@ export default function Home() {
         selectedId={liveSelected?.id}
         effects={effects}
         onSelect={step === 'sea' ? setSelected : undefined}
+        reserved={reserved}
       />
 
       {(step === 'landing' || step === 'loading') && (
-        <div className="landing">
+        <div className="landing" ref={landingRef}>
           <h1 className="title">Del Puerto al Cielo</h1>
           <p className="tagline">Llegas como barco, te vas como estrella.</p>
           <button className="btn-primary big" onClick={embark} disabled={step === 'loading'}>

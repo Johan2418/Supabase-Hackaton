@@ -13,7 +13,10 @@ type Props = {
   big?: boolean // big screen: larger sizes/labels
   /** constellation id -> ms timestamp of last rename (pulse highlight) */
   renamedAt?: Record<number, number>
+  /** viewport-px rects (e.g. landing title / CTA) the sky layout must keep clear. Memoize: identity change triggers relayout. */
+  reserved?: Rect[]
 }
+export type Rect = { x: number; y: number; w: number; h: number }
 
 // ---------- constellation model (rebuilt only when data/size changes) ----------
 type Fleet = {
@@ -32,6 +35,7 @@ type Model = {
   W: number
   H: number
   big: boolean
+  res: Rect[] | undefined
   targets: Map<string, { x: number; y: number }>
   fleets: Fleet[]
 }
@@ -75,10 +79,10 @@ const WINDOWS = Array.from({ length: 26 }, (_, i) => ({
   on: hash('w' + i, 3) > 0.35,
 }))
 
-export default function Scene({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt }: Props) {
+export default function Scene({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt, reserved }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const propsRef = useRef({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt })
-  propsRef.current = { boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt }
+  const propsRef = useRef({ boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt, reserved })
+  propsRef.current = { boats, constellations, getHour, myBoatId, selectedId, effects, onSelect, big, renamedAt, reserved }
   const placedRef = useRef<Placed[]>([])
   const starnessRef = useRef(0)
 
@@ -281,8 +285,12 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
       }
 
       // ---- constellation model: fleet-clustered sky targets + MST, rebuilt on data/size change ----
-      if (!model || model.boats !== p.boats || model.cons !== p.constellations || model.W !== W || model.H !== H || model.big !== !!p.big) {
-        model = buildModel(p.boats, p.constellations, W, H, horizon, small, !!p.big, model, now)
+      if (!model || model.boats !== p.boats || model.cons !== p.constellations || model.W !== W || model.H !== H || model.big !== !!p.big || model.res !== p.reserved) {
+        // reserved rects arrive in viewport px; convert to canvas px once per rebuild
+        const cr = canvas.getBoundingClientRect()
+        const res = (p.reserved ?? []).map((r) => ({ x: r.x - cr.left, y: r.y - cr.top, w: r.w, h: r.h }))
+        model = buildModel(p.boats, p.constellations, W, H, horizon, small, !!p.big, model, now, res)
+        model.res = p.reserved
       }
       const lit = pal.starness > 0.6
       if (lit && !wasLit) for (const f of model.fleets) f.drawStart = now
@@ -754,6 +762,7 @@ function buildModel(
   isBig: boolean,
   prev: Model | null,
   now: number,
+  reserved: Rect[] = [],
 ): Model {
   const groups = new Map<number, PublicBoat[]>()
   for (const b of boats) {
@@ -794,14 +803,67 @@ function buildModel(
     // stagger alternate rows so the sky doesn't look like a table
     const stagger = rows > 1 && row % 2 ? cellW * 0.18 : 0
     const cx = Math.min(x1 - R, Math.max(x0 + R, x0 + cellW * (col + 0.5) + jx + stagger))
-    centers.set(fid, { cx, cy: y0 + cellH * (row + 0.5) + jy, R })
+    centers.set(fid, { cx, cy: y0 + cellH * (row + 0.5) + jy, R: reserved.length ? R * 0.75 : R })
   })
+
+  // ---- collision pass: keep fleet clusters (+ their label) and lone stars clear of reserved UI + each other ----
+  const pad = 10
+  const obstacles: Rect[] = reserved.map((r) => ({ x: r.x - pad, y: r.y - pad, w: r.w + 2 * pad, h: r.h + 2 * pad }))
+  const overlap = (a: Rect) => {
+    let s = 0
+    for (const o of obstacles) {
+      const ix = Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x)
+      const iy = Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y)
+      if (ix > 0 && iy > 0) s += ix * iy
+    }
+    return s
+  }
+  const fs = isBig ? 26 : 14
+  const fleetBox = (fid: number, cx: number, cy: number, R: number): Rect => {
+    const lw = (names.get(fid) ?? '').length * fs * 0.55 + 16
+    const hw = Math.max(R + 10, lw / 2)
+    const top = cy - R * 0.85 - 22 - fs // label sits above the highest star
+    return { x: cx - hw, y: top, w: hw * 2, h: cy + R * 0.85 + 16 - top }
+  }
+  const skyTop = Math.max(4, horizon * 0.02)
+  const skyBot = horizon * 0.93
+  for (const fid of fids) {
+    const c = centers.get(fid)!
+    let best = fleetBox(fid, c.cx, c.cy, c.R)
+    let bestS = overlap(best)
+    let bx = c.cx
+    let by = c.cy
+    for (let j = 0; j < 64 && bestS > 0; j++) {
+      const cx = c.R + hash(fid + ':' + j, 41) * Math.max(0, W - 2 * c.R)
+      const cy = skyTop + c.R * 0.85 + 22 + fs + hash(fid + ':' + j, 42) * Math.max(0, skyBot - c.R * 0.85 - (skyTop + c.R * 0.85 + 22 + fs))
+      const box = fleetBox(fid, cx, cy, c.R)
+      const s = overlap(box)
+      if (s < bestS) [best, bestS, bx, by] = [box, s, cx, cy]
+    }
+    c.cx = bx
+    c.cy = by
+    obstacles.push(best)
+  }
 
   for (const b of boats) {
     const n = Number(b.boat_no) || Math.floor(hash(b.id, 10) * 1000)
     const g = b.fleet_id == null ? undefined : groups.get(b.fleet_id)
     if (!g || g.length < 2) {
-      targets.set(b.id, { x: W * (0.06 + 0.88 * frac(0.25 + n * R2_A2)), y: horizon * (0.08 + 0.78 * frac(0.75 + n * R2_A1)) })
+      // lone star: legacy R2 spot first, then deterministic hash candidates; fall back to least-overlapping
+      let bx = W * (0.06 + 0.88 * frac(0.25 + n * R2_A2))
+      let by = horizon * (0.08 + 0.78 * frac(0.75 + n * R2_A1))
+      const r = 9
+      let best: Rect = { x: bx - r, y: by - r, w: 2 * r, h: 2 * r }
+      let bestS = overlap(best)
+      for (let j = 0; j < 40 && bestS > 0; j++) {
+        const x = W * (0.05 + 0.9 * hash(b.id + ':' + j, 43))
+        const y = skyTop + r + hash(b.id + ':' + j, 44) * (skyBot - skyTop - 2 * r)
+        const box = { x: x - r, y: y - r, w: 2 * r, h: 2 * r }
+        const s = overlap(box)
+        if (s < bestS) [best, bestS, bx, by] = [box, s, x, y]
+      }
+      obstacles.push(best)
+      targets.set(b.id, { x: bx, y: by })
       continue
     }
     const { cx, cy, R } = centers.get(b.fleet_id as number)!
@@ -863,5 +925,5 @@ function buildModel(
       pulseAt: old?.pulseAt ?? 0,
     })
   }
-  return { boats, cons, W, H, big: isBig, targets, fleets }
+  return { boats, cons, W, H, big: isBig, res: undefined, targets, fleets }
 }
