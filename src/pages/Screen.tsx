@@ -11,7 +11,7 @@ import type { HarborEvent, HornEffect } from '../lib/types'
 export function describeEvent(p: HarborEvent, nameOf: (id: string) => string): string {
   const from = nameOf(p.from_boat)
   const to = nameOf(p.to_boat)
-  if (p.kind === 'interest') return `A ${from} le interesa ${to}`
+  if (p.kind === 'interest') return `A alguien le interesa ${to}`
   if (p.kind === 'wink') return `${from} le guiñó a ${to}`
   return `${from} le tocó la bocina a ${to}`
 }

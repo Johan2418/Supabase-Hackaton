@@ -281,7 +281,10 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
         })
       }
       placedRef.current = placed
-      if (import.meta.env.DEV) (window as unknown as { __placed?: Placed[] }).__placed = placed
+      if (import.meta.env.DEV && Math.floor(t * 2) !== Math.floor((t - dt) * 2)) {
+        // test hook (dev only): expose boat positions to e2e scripts
+        canvas.dataset.placed = JSON.stringify(placed.map((q) => ({ id: q.boat.id, bx: q.bx, by: q.by, s: q.s, sx: q.sx, sy: q.sy })))
+      }
       const byId = new Map(placed.map((q) => [q.boat.id, q]))
 
       // twin ropes

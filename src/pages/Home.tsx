@@ -178,7 +178,7 @@ export default function Home() {
     }
   }
 
-  if (import.meta.env.DEV) (window as unknown as { __myBoatId?: string }).__myBoatId = myBoat?.id
+  if (import.meta.env.DEV) document.body.dataset.myBoatId = myBoat?.id ?? ''
   const selectedIsMine = !!(selected && myBoat && selected.id === myBoat.id)
   const liveSelected = selected ? boats.find((b) => b.id === selected.id) ?? selected : null
 
