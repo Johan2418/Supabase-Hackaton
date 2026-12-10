@@ -1,21 +1,30 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
-import type { HornPayload } from '../lib/types'
+import type { HarborEvent } from '../lib/types'
 
-/** Broadcast channel `harbor` (event `horn`) + presence for "online now". */
-export function useHarbor(myBoatId: string | null, onHorn: (p: HornPayload) => void) {
+function isHarborEvent(p: unknown): p is HarborEvent {
+  if (!p || typeof p !== 'object') return false
+  const o = p as Record<string, unknown>
+  return typeof o.from_boat === 'string' && typeof o.to_boat === 'string' && typeof o.kind === 'string'
+}
+
+/** Broadcast channel `harbor` (events `horn` + `interest`) + presence for "online now". */
+export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => void) {
   const [online, setOnline] = useState(0)
   const chRef = useRef<RealtimeChannel | null>(null)
-  const onHornRef = useRef(onHorn)
-  onHornRef.current = onHorn
+  const onEventRef = useRef(onEvent)
+  onEventRef.current = onEvent
 
   useEffect(() => {
     const ch = supabase.channel('harbor', {
       config: { broadcast: { self: false }, presence: { key: myBoatId ?? `viewer-${Math.random().toString(36).slice(2)}` } },
     })
     ch.on('broadcast', { event: 'horn' }, ({ payload }) => {
-      if (payload && typeof payload === 'object') onHornRef.current(payload as HornPayload)
+      if (isHarborEvent(payload)) onEventRef.current({ ...payload, kind: payload.kind === 'wink' ? 'wink' : 'horn' })
+    })
+    ch.on('broadcast', { event: 'interest' }, ({ payload }) => {
+      if (isHarborEvent(payload)) onEventRef.current({ ...payload, kind: 'interest' })
     })
     ch.on('presence', { event: 'sync' }, () => {
       const state = ch.presenceState<{ boat_id?: string }>()
@@ -39,9 +48,10 @@ export function useHarbor(myBoatId: string | null, onHorn: (p: HornPayload) => v
     }
   }, [myBoatId])
 
-  const sendHorn = useCallback((p: HornPayload) => {
-    chRef.current?.send({ type: 'broadcast', event: 'horn', payload: p })
+  const send = useCallback((p: HarborEvent) => {
+    const event = p.kind === 'interest' ? 'interest' : 'horn'
+    chRef.current?.send({ type: 'broadcast', event, payload: p })
   }, [])
 
-  return { online, sendHorn }
+  return { online, send, sendHorn: send }
 }

@@ -6,7 +6,7 @@ import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
 import { supabase } from '../lib/supabase'
 import { isDay } from '../lib/sky'
-import { BOAT_COLORS, INTERACT_REASONS, type HornEffect, type HornPayload, type MyBoat, type PublicBoat } from '../lib/types'
+import { BOAT_COLORS, HORN_COOLDOWN_S, INTERACT_REASONS, type HarborEvent, type HornEffect, type MyBoat, type PublicBoat } from '../lib/types'
 
 type Step = 'landing' | 'loading' | 'form' | 'sea'
 
@@ -20,17 +20,25 @@ export default function Home() {
   const [effects, setEffects] = useState<HornEffect[]>([])
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number | undefined>(undefined)
+  const lastHornAt = useRef<number>(0)
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, ms = 3200) => {
     setToast(msg)
     window.clearTimeout(toastTimer.current)
-    toastTimer.current = window.setTimeout(() => setToast(null), 3200)
+    toastTimer.current = window.setTimeout(() => setToast(null), ms)
   }, [])
 
-  const addEffect = useCallback((p: HornPayload) => {
+  const addEffect = useCallback((p: HarborEvent) => {
     const ef = { ...p, t0: Date.now() }
-    setEffects((prev) => [...prev.filter((e) => Date.now() - e.t0 < 3000), ef])
+    setEffects((prev) => [...prev.filter((e) => Date.now() - e.t0 < 3500), ef])
   }, [])
+
+  const cooldownLeft = () => {
+    const ms = HORN_COOLDOWN_S * 1000 - (Date.now() - lastHornAt.current)
+    return Math.max(0, Math.ceil(ms / 1000))
+  }
+  const cooldownToast = (secs: number) =>
+    showToast(secs > 0 ? `Tu bocina se está recargando ⏳ Espera ${secs} s` : INTERACT_REASONS.cooldown)
 
   const loadMyBoat = useCallback(async (): Promise<MyBoat | null> => {
     try {
@@ -65,16 +73,19 @@ export default function Home() {
 
   const myName = myBoat ? boats.find((b) => b.id === myBoat.id)?.display_name : undefined
 
-  const { online, sendHorn } = useHarbor(myBoat?.id ?? null, (p) => {
+  const { online, send } = useHarbor(myBoat?.id ?? null, (p) => {
     addEffect(p)
+    if (p.kind === 'interest') refetch()
     if (myBoat && p.to_boat === myBoat.id) {
       try {
-        navigator.vibrate?.([200, 100, 200])
+        navigator.vibrate?.(p.kind === 'interest' ? [80, 60, 80] : [200, 100, 200])
       } catch {
         /* ignore */
       }
       const from = boats.find((b) => b.id === p.from_boat)?.display_name ?? 'Alguien'
-      showToast(p.kind === 'wink' ? `${from} te guiñó desde el cielo ✦` : `¡${from} te tocó la bocina!`)
+      if (p.kind === 'interest') showToast('A alguien le interesa tu proyecto ✨', 4500)
+      else if (p.kind === 'wink') showToast(`¡Te guiñaron desde el cielo! ✦ ${from}`, 4500)
+      else showToast(`¡Te tocaron la bocina! 📣 ${from}`, 4500)
     }
   })
 
@@ -104,16 +115,18 @@ export default function Home() {
     (boatId: string) => {
       supabase.functions
         .invoke('name-boat', { body: { boat_id: boatId } })
-        .then(async () => {
+        .then(async ({ data, error }) => {
           const b = await loadMyBoat()
           if (b) setMyBoat(b)
           refetch()
+          const name = (data as { ai_name?: string } | null)?.ai_name ?? b?.ai_name
+          if (!error && name) showToast(`Tu barco se llama ${name} ⛵`, 5000)
         })
         .catch(() => {
           /* keeps "Barco #N" */
         })
     },
-    [loadMyBoat, refetch],
+    [loadMyBoat, refetch, showToast],
   )
 
   const createBoat = async (sentence: string, color: string) => {
@@ -132,26 +145,40 @@ export default function Home() {
 
   const interact = async (target: PublicBoat, kind: 'interest' | 'horn') => {
     if (!myBoat) return
+    if (kind === 'horn' && cooldownLeft() > 0) {
+      cooldownToast(cooldownLeft())
+      return
+    }
     try {
       const { data, error } = await supabase.rpc('interact', { target: target.id, kind })
       if (error) throw error
       const res = (data ?? {}) as { ok?: boolean; reason?: string }
       if (!res.ok) {
-        showToast(INTERACT_REASONS[res.reason ?? ''] ?? 'No se pudo completar.')
+        if (res.reason === 'cooldown') {
+          if (!lastHornAt.current) lastHornAt.current = Date.now()
+          cooldownToast(cooldownLeft())
+        } else showToast(INTERACT_REASONS[res.reason ?? ''] ?? 'No se pudo completar.')
         return
       }
       if (kind === 'horn') {
-        const payload: HornPayload = { from_boat: myBoat.id, to_boat: target.id, kind: isDay(getHour()) ? 'horn' : 'wink' }
-        sendHorn(payload)
+        lastHornAt.current = Date.now()
+        const payload: HarborEvent = { from_boat: myBoat.id, to_boat: target.id, kind: isDay(getHour()) ? 'horn' : 'wink' }
+        send(payload)
         addEffect(payload)
-        showToast(payload.kind === 'wink' ? 'Guiño enviado ✦' : '¡Bocinazo enviado!')
-      } else showToast('Interés registrado. ¡Que se conecten!')
+        showToast(payload.kind === 'wink' ? `Guiño enviado a ${target.display_name} ✦` : `¡Bocinazo enviado a ${target.display_name}! 📣`)
+      } else {
+        const payload: HarborEvent = { from_boat: myBoat.id, to_boat: target.id, kind: 'interest' }
+        send(payload)
+        addEffect(payload)
+        showToast('Interés registrado ✨ ¡Que se conecten!')
+      }
       refetch()
     } catch {
       showToast('No se pudo completar. Inténtalo otra vez.')
     }
   }
 
+  if (import.meta.env.DEV) (window as unknown as { __myBoatId?: string }).__myBoatId = myBoat?.id
   const selectedIsMine = !!(selected && myBoat && selected.id === myBoat.id)
   const liveSelected = selected ? boats.find((b) => b.id === selected.id) ?? selected : null
 
@@ -204,7 +231,8 @@ export default function Home() {
                 boat={myBoat}
                 pub={liveSelected}
                 fleetName={constellations.find((c) => c.id === liveSelected.fleet_id)?.name}
-                twinName={boats.find((b) => b.id === liveSelected.twin_id)?.display_name}
+                twin={boats.find((b) => b.id === liveSelected.twin_id)}
+                onSeeTwin={(tw) => setSelected(tw)}
                 onSaved={async (msg) => {
                   const b = await loadMyBoat()
                   if (b) setMyBoat(b)
@@ -334,7 +362,8 @@ function MyBoatCard({
   boat,
   pub,
   fleetName,
-  twinName,
+  twin,
+  onSeeTwin,
   onSaved,
   onError,
   uid,
@@ -342,7 +371,8 @@ function MyBoatCard({
   boat: MyBoat
   pub: PublicBoat
   fleetName?: string
-  twinName?: string
+  twin?: PublicBoat
+  onSeeTwin: (twin: PublicBoat) => void
   onSaved: (msg: string) => void
   onError: (msg: string) => void
   uid?: string
@@ -387,9 +417,21 @@ function MyBoatCard({
         <span className="pill small">Tu barco</span>
       </div>
       {pub.description_en && <p className="desc">{pub.description_en}</p>}
+      {twin ? (
+        <div className="twin-row">
+          <span className="dot" style={{ background: twin.color }} />
+          <span className="twin-text">
+            Tu gemelo de hackathon: <b>{twin.display_name}</b>
+          </span>
+          <button className="btn-secondary small" onClick={() => onSeeTwin(twin)}>
+            Ver
+          </button>
+        </div>
+      ) : (
+        <p className="meta">La IA está buscando a tu gemelo de hackathon…</p>
+      )}
       <div className="meta">
-        {fleetName && <span>Constelación: {fleetName}</span>}
-        {twinName && <span>Barco gemelo: {twinName}</span>}
+        <span>{fleetName ? `Tu flota: ${fleetName} ✦` : 'Aún sin constelación'}</span>
         <span>
           {pub.interest_count} interesados · {pub.horn_count} bocinazos
         </span>

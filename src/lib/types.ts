@@ -33,7 +33,12 @@ export type Constellation = { id: number; name: string; updated_at?: string }
 
 export type HornPayload = { from_boat: string; to_boat: string; kind: 'horn' | 'wink' }
 
-export type HornEffect = HornPayload & { t0: number }
+/** Any harbor broadcast event (horn/wink via event `horn`, interest via event `interest`). */
+export type HarborEvent = { from_boat: string; to_boat: string; kind: 'horn' | 'wink' | 'interest' }
+
+export type HornEffect = HarborEvent & { t0: number }
+
+export const HORN_COOLDOWN_S = 20
 
 export const BOAT_COLORS = ['#ff6b5b', '#ffb547', '#ffe066', '#5fd38d', '#3fc1c9', '#5b8cff', '#b07cff', '#ff7ac6']
 
