@@ -156,7 +156,9 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
 
       // sun (6.1 -> 18.35)
       const sunT = (hour - 6.1) / (18.35 - 6.1)
-      let lightX = -1
+      let sunX = -1
+      let sunLow = 0
+      let sunA = 0
       if (sunT > -0.06 && sunT < 1.06) {
         const sx = W * (0.08 + 0.84 * sunT)
         const sy = horizon - Math.sin(Math.PI * Math.min(1, Math.max(0, sunT))) * horizon * 0.78 + (sunT < 0 || sunT > 1 ? unit : 0)
@@ -171,31 +173,63 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
         ctx.beginPath()
         ctx.arc(sx, sy, r, 0, Math.PI * 2)
         ctx.fill()
-        lightX = sx
+        sunX = sx
+        sunLow = low
+        sunA = smoothstep(-0.06, 0.02, sunT) * (1 - smoothstep(0.98, 1.06, sunT))
       }
 
-      // moon (18.5 -> 5.9)
-      const moonT = (((hour - 18.5 + 24) % 24) / 11.4)
-      if (moonT >= 0 && moonT <= 1 && pal.dayness < 0.6) {
-        const mx = W * (0.88 - 0.7 * moonT)
-        const my = horizon - Math.sin(Math.PI * moonT) * horizon * 0.7
-        const r = unit * 0.95
-        const a = 1 - pal.dayness
-        const glow = ctx.createRadialGradient(mx, my, 0, mx, my, r * 5)
-        glow.addColorStop(0, `rgba(220,230,255,${0.25 * a})`)
-        glow.addColorStop(1, 'rgba(220,230,255,0)')
-        ctx.fillStyle = glow
-        ctx.fillRect(mx - r * 5, my - r * 5, r * 10, r * 10)
-        ctx.fillStyle = `rgba(244,241,222,${a})`
-        ctx.beginPath()
-        ctx.arc(mx, my, r, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.fillStyle = `rgba(200,196,180,${0.35 * a})`
-        ctx.beginPath()
-        ctx.arc(mx - r * 0.3, my - r * 0.2, r * 0.22, 0, Math.PI * 2)
-        ctx.arc(mx + r * 0.35, my + r * 0.3, r * 0.15, 0, Math.PI * 2)
-        ctx.fill()
-        if (lightX < 0) lightX = mx
+      // moon: rises in the east (left, like the sun) after sunset, arcs over, sets toward dawn
+      const moonT = ((hour - 18.4 + 24) % 24) / 11.6 // 18.4 -> 6.0
+      let moonX = -1
+      let moonA = 0
+      if (moonT >= 0 && moonT <= 1) {
+        const alt = Math.sin(Math.PI * moonT)
+        const r = unit * 1.05
+        const mx = W * (0.1 + 0.8 * moonT)
+        const my = horizon + r * 1.2 - alt * (horizon * 0.72 + r * 1.2)
+        // fade in/out near the horizon and against daylight
+        const a = smoothstep(0, 0.06, alt) * (1 - pal.dayness * 0.85)
+        if (a > 0.01) {
+          moonX = mx
+          moonA = a * smoothstep(0.02, 0.15, alt)
+          const glow = ctx.createRadialGradient(mx, my, r * 0.8, mx, my, r * 6)
+          glow.addColorStop(0, `rgba(225,232,255,${0.3 * a})`)
+          glow.addColorStop(0.35, `rgba(200,215,255,${0.09 * a})`)
+          glow.addColorStop(1, 'rgba(200,215,255,0)')
+          ctx.fillStyle = glow
+          ctx.fillRect(mx - r * 6, my - r * 6, r * 12, r * 12)
+          ctx.save()
+          ctx.beginPath()
+          ctx.arc(mx, my, r, 0, Math.PI * 2)
+          ctx.clip()
+          // warmer when low (atmosphere), silvery when high
+          const lowK = 1 - smoothstep(0.1, 0.5, alt)
+          const body = ctx.createRadialGradient(mx - r * 0.35, my - r * 0.35, r * 0.1, mx, my, r * 1.05)
+          body.addColorStop(0, `rgba(${250},${246 - lowK * 30},${232 - lowK * 70},${a})`)
+          body.addColorStop(1, `rgba(${214 - lowK * 10},${210 - lowK * 35},${196 - lowK * 70},${a})`)
+          ctx.fillStyle = body
+          ctx.fillRect(mx - r, my - r, r * 2, r * 2)
+          // maria / craters
+          ctx.fillStyle = `rgba(150,150,145,${0.28 * a})`
+          ctx.beginPath()
+          ctx.arc(mx - r * 0.3, my - r * 0.22, r * 0.26, 0, Math.PI * 2)
+          ctx.arc(mx + r * 0.32, my + r * 0.28, r * 0.17, 0, Math.PI * 2)
+          ctx.arc(mx + r * 0.1, my - r * 0.48, r * 0.11, 0, Math.PI * 2)
+          ctx.arc(mx - r * 0.45, my + r * 0.4, r * 0.09, 0, Math.PI * 2)
+          ctx.fill()
+          ctx.fillStyle = `rgba(120,120,125,${0.18 * a})`
+          ctx.beginPath()
+          ctx.arc(mx + r * 0.05, my + r * 0.05, r * 0.14, 0, Math.PI * 2)
+          ctx.arc(mx - r * 0.05, my + r * 0.62, r * 0.08, 0, Math.PI * 2)
+          ctx.fill()
+          // soft limb shading
+          const limb = ctx.createRadialGradient(mx, my, r * 0.55, mx, my, r)
+          limb.addColorStop(0, 'rgba(40,46,80,0)')
+          limb.addColorStop(1, `rgba(40,46,80,${0.28 * a})`)
+          ctx.fillStyle = limb
+          ctx.fillRect(mx - r, my - r, r * 2, r * 2)
+          ctx.restore()
+        }
       }
 
       // dusk/dawn horizon glow
@@ -257,16 +291,6 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
       sg.addColorStop(1, pal.seaDeep)
       ctx.fillStyle = sg
       ctx.fillRect(0, horizon, W, seaH)
-
-      // light reflection column
-      if (lightX >= 0) {
-        ctx.fillStyle = pal.dayness > 0.4 ? 'rgba(255,240,200,0.18)' : 'rgba(220,230,255,0.13)'
-        for (let i = 0; i < 14; i++) {
-          const yy = horizon + 4 + i * (seaH / 14)
-          const ww = unit * (0.6 + i * 0.25) * (0.7 + 0.3 * Math.sin(t * 2 + i))
-          ctx.fillRect(lightX - ww / 2, yy, ww, 2)
-        }
-      }
 
       // waves
       ctx.strokeStyle = pal.dayness > 0.4 ? 'rgba(255,255,255,0.16)' : 'rgba(170,190,255,0.09)'
@@ -350,6 +374,75 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
         canvas.dataset.placed = JSON.stringify(placed.map((q) => ({ id: q.boat.id, bx: q.bx, by: q.by, s: q.s, sx: q.sx, sy: q.sy })))
       }
       const byId = new Map(placed.map((q) => [q.boat.id, q]))
+
+      // ---- sea reflections (clipped to sea): sun/moon glitter, star + lantern shimmer ----
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, horizon, W, seaH)
+      ctx.clip()
+      const glitter = (cx: number, alpha: number, rgbStr: string, spread: number) => {
+        const rows = 26
+        ctx.fillStyle = `rgb(${rgbStr})`
+        for (let i = 0; i < rows; i++) {
+          const k = i / (rows - 1)
+          const yy = horizon + 2 + k * k * seaH * 0.98
+          const half = unit * spread * (0.35 + k * 2.6)
+          const dh = 1 + k * 2
+          for (let j = 0; j < 3; j++) {
+            const ph = i * 1.7 + j * 2.3
+            const fl = 0.5 + 0.5 * Math.sin(t * (2.1 + j * 0.7) + ph * 3.1)
+            const off = Math.sin(t * (0.9 + j * 0.35) + ph) * half
+            const dw = unit * (0.4 + k * 1.6) * (0.4 + 0.6 * fl)
+            ctx.globalAlpha = alpha * (1 - k * 0.55) * (0.35 + 0.65 * fl)
+            ctx.fillRect(cx + off - dw / 2, yy, dw, dh)
+          }
+        }
+        ctx.globalAlpha = 1
+      }
+      if (sunX >= 0 && sunA > 0.01) {
+        // stronger + wider + more golden as the sun nears the horizon
+        const sa = sunA * (0.22 + 0.5 * sunLow)
+        glitter(sunX, sa, sunLow > 0.5 ? '255,196,110' : '255,236,190', 0.6 + sunLow * 0.8)
+      }
+      if (moonX >= 0 && moonA > 0.01) glitter(moonX, moonA * 0.42 * (1 - pal.dayness), '214,224,255', 0.45)
+      if (pal.starness > 0.05) {
+        // faint shimmer under the brightest stars
+        ctx.fillStyle = 'rgb(220,230,255)'
+        for (const q of placed) {
+          if (q.sr < 2.4 && (q.boat.interest_count || 0) < 3) continue
+          const depthK = (horizon - q.sy) / horizon
+          const ry = horizon + 6 + depthK * seaH * 0.5
+          for (let j = 0; j < 3; j++) {
+            const off = Math.sin(t * (1.3 + j * 0.5) + q.sx * 0.05 + j * 2) * unit * 0.35
+            ctx.globalAlpha = pal.starness * 0.22 * (0.5 + 0.5 * Math.sin(t * 2.6 + j + q.sy))
+            ctx.fillRect(q.sx + off - unit * 0.25, ry + j * 4, unit * 0.5, 1)
+          }
+        }
+        for (const w of WINDOWS) {
+          if (!w.on) continue
+          const wx = W * (0.2 + (w.x - 0.04) * 0.55)
+          ctx.globalAlpha = (1 - pal.dayness) * 0.35 * (0.5 + 0.5 * Math.sin(t * 2 + w.y * 20))
+          ctx.fillStyle = 'rgb(255,210,140)'
+          ctx.fillRect(wx + Math.sin(t * 1.4 + w.x * 40) * 2 - 2, horizon + 3 + w.y * 10, 4, 1)
+        }
+        ctx.globalAlpha = 1
+      }
+      if (pal.lanternness > 0.01) {
+        // warm wavering dashes beneath each boat's lantern
+        ctx.fillStyle = 'rgb(255,190,95)'
+        for (const q of placed) {
+          const lx = q.bx - q.s * 0.18
+          for (let j = 0; j < 4; j++) {
+            const yy = q.by + q.s * (0.45 + j * 0.28)
+            const off = Math.sin(t * (2.2 + j * 0.6) + q.depth * 20 + j * 1.9) * q.s * 0.22
+            const dw = q.s * (0.42 - j * 0.07)
+            ctx.globalAlpha = pal.lanternness * (0.5 - j * 0.1) * (0.7 + 0.3 * Math.sin(t * 9 + q.depth * 30))
+            ctx.fillRect(lx + off - dw / 2, yy, dw, Math.max(1, q.s * 0.06))
+          }
+        }
+        ctx.globalAlpha = 1
+      }
+      ctx.restore()
 
       // twin ropes
       ctx.setLineDash([3, 5])

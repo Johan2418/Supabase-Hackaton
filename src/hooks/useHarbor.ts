@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import type { HarborEvent } from '../lib/types'
+import { emitHornHeard, emitShine, type ShinePayload } from '../effects/ShineOverlay'
 
 function isHarborEvent(p: unknown): p is HarborEvent {
   if (!p || typeof p !== 'object') return false
@@ -21,7 +22,15 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
       config: { broadcast: { self: false }, presence: { key: myBoatId ?? `viewer-${Math.random().toString(36).slice(2)}` } },
     })
     ch.on('broadcast', { event: 'horn' }, ({ payload }) => {
-      if (isHarborEvent(payload)) onEventRef.current({ ...payload, kind: payload.kind === 'wink' ? 'wink' : 'horn' })
+      if (isHarborEvent(payload)) {
+        const kind = payload.kind === 'wink' ? 'wink' : 'horn'
+        emitHornHeard(kind)
+        onEventRef.current({ ...payload, kind })
+      }
+    })
+    ch.on('broadcast', { event: 'shine' }, ({ payload }) => {
+      const o = payload as Partial<ShinePayload> | null
+      if (o && typeof o.boat_id === 'string' && typeof o.color === 'string') emitShine({ boat_id: o.boat_id, color: o.color })
     })
     ch.on('broadcast', { event: 'interest' }, ({ payload }) => {
       if (isHarborEvent(payload)) onEventRef.current({ ...payload, kind: 'interest' })
@@ -53,5 +62,11 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
     chRef.current?.send({ type: 'broadcast', event, payload: p })
   }, [])
 
-  return { online, send, sendHorn: send }
+  /** Broadcast a shine burst; self:false so we echo locally too. */
+  const sendShine = useCallback((p: ShinePayload) => {
+    emitShine(p)
+    chRef.current?.send({ type: 'broadcast', event: 'shine', payload: p })
+  }, [])
+
+  return { online, send, sendHorn: send, sendShine }
 }

@@ -1,0 +1,85 @@
+.finale-zoom {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 28%;
+  transform: scale(1);
+  transition: transform 6s cubic-bezier(0.45, 0, 0.2, 1);
+  will-change: transform;
+}
+.finale-zoom.on {
+  transform: scale(1.35);
+}
+.finale-zoom.out {
+  transition-duration: 4s;
+}
+
+.finale-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 60;
+  opacity: 0;
+  transition: opacity 1.2s ease;
+}
+.finale-layer.on {
+  opacity: 1;
+}
+.finale-layer.out {
+  opacity: 0;
+  transition: opacity 3.5s ease;
+}
+
+.finale-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 11vh;
+  background: #000;
+  transition: transform 2.2s cubic-bezier(0.45, 0, 0.2, 1);
+}
+.finale-bar.top {
+  top: 0;
+  transform: translateY(-100%);
+}
+.finale-bar.bottom {
+  bottom: 0;
+  transform: translateY(100%);
+}
+.finale-layer.on .finale-bar,
+.finale-layer.out .finale-bar {
+  transform: translateY(0);
+}
+
+.finale-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6em;
+  text-align: center;
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 300;
+  font-style: italic;
+  font-size: clamp(2.4rem, 5.5vw, 6rem);
+  line-height: 1.1;
+  color: #fdf6e3;
+  text-shadow:
+    0 0 18px rgba(255, 236, 190, 0.55),
+    0 0 48px rgba(170, 200, 255, 0.35);
+}
+.finale-line {
+  opacity: 0;
+  transform: translateY(12px);
+  filter: blur(6px);
+  transition:
+    opacity 2.4s ease,
+    transform 2.4s ease,
+    filter 2.4s ease;
+}
+.finale-line.show {
+  opacity: 1;
+  transform: translateY(0);
+  filter: blur(0);
+}

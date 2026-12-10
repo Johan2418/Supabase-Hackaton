@@ -4,6 +4,8 @@ import Scene, { type Rect } from '../components/Scene'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
+import ShineOverlay from '../effects/ShineOverlay'
+import { playHorn, unlockAudio } from '../effects/hornSound'
 import { supabase } from '../lib/supabase'
 import { isDay } from '../lib/sky'
 import { BOAT_COLORS, HORN_COOLDOWN_S, INTERACT_REASONS, type HarborEvent, type HornEffect, type MyBoat, type PublicBoat } from '../lib/types'
@@ -100,7 +102,17 @@ export default function Home() {
 
   const myName = myBoat ? boats.find((b) => b.id === myBoat.id)?.display_name : undefined
 
-  const { online, send } = useHarbor(myBoat?.id ?? null, (p) => {
+  // browsers block audio until a gesture: unlock on the first tap anywhere
+  useEffect(() => {
+    const unlock = () => {
+      unlockAudio()
+      window.removeEventListener('pointerdown', unlock)
+    }
+    window.addEventListener('pointerdown', unlock)
+    return () => window.removeEventListener('pointerdown', unlock)
+  }, [])
+
+  const { online, send, sendShine } = useHarbor(myBoat?.id ?? null, (p) => {
     addEffect(p)
     if (p.kind === 'interest') refetch()
     if (myBoat && p.to_boat === myBoat.id) {
@@ -109,6 +121,7 @@ export default function Home() {
       } catch {
         /* ignore */
       }
+      if (p.kind !== 'interest') playHorn(p.kind)
       const from = boats.find((b) => b.id === p.from_boat)?.display_name ?? 'Alguien'
       if (p.kind === 'interest') showToast('A alguien le interesa tu proyecto ✨', 4500)
       else if (p.kind === 'wink') showToast(`¡Te guiñaron desde el cielo! ✦ ${from}`, 4500)
@@ -116,7 +129,22 @@ export default function Home() {
     }
   })
 
+  const lastShineAt = useRef(0)
+  const shine = () => {
+    if (!myBoat) return
+    const now = Date.now()
+    if (now - lastShineAt.current < 1500) return
+    lastShineAt.current = now
+    try {
+      navigator.vibrate?.(15)
+    } catch {
+      /* ignore */
+    }
+    sendShine({ boat_id: myBoat.id, color: myBoat.color })
+  }
+
   const embark = async () => {
+    unlockAudio()
     setStep('loading')
     try {
       let s = session
@@ -294,6 +322,35 @@ export default function Home() {
         </div>
       )}
 
+      <ShineOverlay />
+      {step === 'sea' && myBoat && !liveSelected && (
+        <button
+          type="button"
+          aria-label="Brillar"
+          onClick={shine}
+          style={{
+            position: 'fixed',
+            right: 16,
+            bottom: 'calc(84px + env(safe-area-inset-bottom, 0px))',
+            width: 68,
+            height: 68,
+            borderRadius: '50%',
+            border: '1px solid rgba(255,255,255,0.35)',
+            background: `radial-gradient(circle at 35% 30%, #fff8, ${myBoat.color})`,
+            color: '#fff',
+            fontSize: 13,
+            fontWeight: 700,
+            lineHeight: 1.1,
+            boxShadow: `0 0 18px ${myBoat.color}aa, 0 4px 14px #0006`,
+            zIndex: 45,
+            cursor: 'pointer',
+            touchAction: 'manipulation',
+          }}
+        >
+          ✨<br />
+          Brillar
+        </button>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

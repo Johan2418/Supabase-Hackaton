@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import Scene from '../components/Scene'
 import HarborFeed, { type FeedItem } from '../components/HarborFeed'
+import ArrivalOverlay from '../effects/ArrivalOverlay'
+import Finale from '../effects/Finale'
+import ShineOverlay from '../effects/ShineOverlay'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
@@ -62,7 +65,9 @@ export default function Screen() {
 
   return (
     <div className="page screen">
-      <Scene boats={boats} constellations={constellations} getHour={getHour} effects={effects} renamedAt={renamedAt} big />
+      <Finale skyState={skyState}>
+        <Scene boats={boats} constellations={constellations} getHour={getHour} effects={effects} renamedAt={renamedAt} big />
+      </Finale>
       <div className="screen-title">
         <h1 className="title">Del Puerto al Cielo</h1>
         <p className="tagline">Llegas como barco, te vas como estrella.</p>
@@ -90,6 +95,8 @@ export default function Screen() {
         <div className="qr-url">{url.replace(/^https?:\/\//, '')}</div>
       </div>
       <HarborFeed items={feed} />
+      <ShineOverlay big />
+      <ArrivalOverlay boats={boats} />
       <div className="screen-stats">
         <div>
           <b>{boats.length}</b>

@@ -1,0 +1,35 @@
+.arrival-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+.arrival-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.arrival-banner {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-size: clamp(2.2rem, 6vw, 5.5rem);
+  color: #fff4dc;
+  text-shadow: 0 0 24px rgba(255, 210, 140, 0.8), 0 2px 8px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+  animation: arrival-fade 4s ease forwards;
+}
+.arrival-banner.small {
+  font-size: clamp(1.4rem, 3.5vw, 3rem);
+  animation-duration: 2.6s;
+}
+@keyframes arrival-fade {
+  0% { opacity: 0; transform: translate(-50%, -40%) scale(0.96); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  75% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -56%); }
+}
