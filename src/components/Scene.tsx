@@ -31,6 +31,7 @@ type Model = {
   cons: Constellation[]
   W: number
   H: number
+  big: boolean
   targets: Map<string, { x: number; y: number }>
   fleets: Fleet[]
 }
@@ -280,8 +281,8 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
       }
 
       // ---- constellation model: fleet-clustered sky targets + MST, rebuilt on data/size change ----
-      if (!model || model.boats !== p.boats || model.cons !== p.constellations || model.W !== W || model.H !== H) {
-        model = buildModel(p.boats, p.constellations, W, H, horizon, small, model, now)
+      if (!model || model.boats !== p.boats || model.cons !== p.constellations || model.W !== W || model.H !== H || model.big !== !!p.big) {
+        model = buildModel(p.boats, p.constellations, W, H, horizon, small, !!p.big, model, now)
       }
       const lit = pal.starness > 0.6
       if (lit && !wasLit) for (const f of model.fleets) f.drawStart = now
@@ -426,7 +427,9 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
             cx /= pts.length
             const fs = (p.big ? 26 : 14) * (1 + 0.25 * pulse)
             const la = smoothstep(0.45, 0.9, pal.starness) * Math.min(1, 0.35 + prog) * (0.85 + 0.15 * pulse)
-            const lx = Math.min(W - 70, Math.max(70, cx))
+            ctx.font = `italic 500 ${fs | 0}px Fraunces, Georgia, serif`
+            const half = ctx.measureText(f.name).width / 2 + 8
+            const lx = half * 2 > W ? W / 2 : Math.min(W - half, Math.max(half, cx))
             const ly = Math.max(fs + 8, minY - (p.big ? 14 : 8))
             if (pulse > 0) {
               const gr = fs * 4
@@ -436,7 +439,6 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
               ctx.fillStyle = g2
               ctx.fillRect(lx - gr, ly - fs * 0.35 - gr, gr * 2, gr * 2)
             }
-            ctx.font = `italic 500 ${fs | 0}px Fraunces, Georgia, serif`
             ctx.fillStyle = `rgba(4,8,24,${0.55 * la})`
             ctx.fillText(f.name, lx + 1, ly + 1.5)
             ctx.fillStyle = pulse > 0 ? `rgba(255,240,200,${la})` : `rgba(226,234,255,${la})`
@@ -749,6 +751,7 @@ function buildModel(
   H: number,
   horizon: number,
   small: boolean,
+  isBig: boolean,
   prev: Model | null,
   now: number,
 ): Model {
@@ -759,12 +762,40 @@ function buildModel(
     if (g) g.push(b)
     else groups.set(b.fleet_id, [b])
   }
+  const slot = new Map<string, number>() // member index within its fleet (sorted by id)
+  for (const g of groups.values()) {
+    g.sort((a, b) => (a.id < b.id ? -1 : 1))
+    g.forEach((b, i) => slot.set(b.id, i))
+  }
   const names = new Map(cons.map((c) => [c.id, c.name]))
   const prevF = new Map((prev?.fleets ?? []).map((f) => [f.fid, f]))
   const targets = new Map<string, { x: number; y: number }>()
-  const m = Math.min(W, horizon)
-  const top = small ? 0.2 : 0.2
   const fleets: Fleet[] = []
+  // fleet centroids: grid cells by sorted fleet id (no overlaps), jittered by hash(fleet_id)
+  const fids = [...groups.keys()].filter((f) => groups.get(f)!.length >= 2).sort((a, b) => a - b)
+  const k = fids.length
+  const cols = Math.max(1, small ? Math.min(k, 2) : Math.min(k, k > 6 ? 4 : 3))
+  const rows = Math.max(1, Math.ceil(k / cols))
+  // usable sky box (big screen avoids title top-left and legend top-right)
+  const x0 = W * (small ? 0.04 : 0.05)
+  const x1 = W * (small ? 0.96 : isBig ? 0.74 : 0.95)
+  const y0 = horizon * (small ? 0.16 : 0.3)
+  const y1 = horizon * 0.9
+  const cellW = (x1 - x0) / cols
+  const cellH = (y1 - y0) / rows
+  const centers = new Map<number, { cx: number; cy: number; R: number }>()
+  fids.forEach((fid, i) => {
+    const n = groups.get(fid)!.length
+    const R = Math.min(0.4 * Math.min(cellW, cellH), Math.min(W, horizon) * (isBig ? 0.09 + 0.04 * Math.sqrt(n) : 0.07 + 0.035 * Math.sqrt(n)))
+    const col = i % cols
+    const row = Math.floor(i / cols)
+    const jx = (hash(String(fid), 31) - 0.5) * Math.max(0, cellW - 2 * R) * 0.8
+    const jy = (hash(String(fid), 32) - 0.5) * Math.max(0, cellH - 2 * R) * 0.8
+    // stagger alternate rows so the sky doesn't look like a table
+    const stagger = rows > 1 && row % 2 ? cellW * 0.18 : 0
+    const cx = Math.min(x1 - R, Math.max(x0 + R, x0 + cellW * (col + 0.5) + jx + stagger))
+    centers.set(fid, { cx, cy: y0 + cellH * (row + 0.5) + jy, R })
+  })
 
   for (const b of boats) {
     const n = Number(b.boat_no) || Math.floor(hash(b.id, 10) * 1000)
@@ -773,20 +804,16 @@ function buildModel(
       targets.set(b.id, { x: W * (0.06 + 0.88 * frac(0.25 + n * R2_A2)), y: horizon * (0.08 + 0.78 * frac(0.75 + n * R2_A1)) })
       continue
     }
-    const fid = b.fleet_id as number
-    const R = Math.min(m * 0.24, m * (0.07 + 0.03 * Math.sqrt(g.length)))
-    const cxN = frac(0.37 + fid * R2_A1 + hash(String(fid), 31) * 0.05)
-    const cyN = frac(0.61 + fid * R2_A2)
-    const cx = Math.min(W - R - 24, Math.max(R + 24, W * (0.08 + 0.84 * cxN)))
-    const cy = Math.min(horizon * 0.85 - R, Math.max(horizon * top + R, horizon * (top + (0.85 - top) * cyN)))
-    const ang = hash(b.id, 21) * Math.PI * 2
-    const rad = R * (0.3 + 0.7 * Math.sqrt(hash(b.id, 22)))
+    const { cx, cy, R } = centers.get(b.fleet_id as number)!
+    // even angular spread + per-boat jitter so members never stack, shape still varies per fleet
+    const i = slot.get(b.id) ?? 0
+    const ang = hash(String(b.fleet_id), 33) * Math.PI * 2 + (i / g.length) * Math.PI * 2 + (hash(b.id, 21) - 0.5) * (2.4 / g.length)
+    const rad = R * (g.length <= 2 ? 0.9 : 0.5 + 0.5 * hash(b.id, 22))
     targets.set(b.id, { x: cx + Math.cos(ang) * rad, y: cy + Math.sin(ang) * rad * 0.85 })
   }
 
   for (const [fid, g] of groups) {
     if (g.length < 2) continue
-    g.sort((a, b) => (a.id < b.id ? -1 : 1))
     const ids = g.map((b) => b.id)
     const name = names.get(fid) ?? ''
     const sig = ids.join(',') + '|' + name
@@ -820,8 +847,8 @@ function buildModel(
       gg += c[1]
       bb += c[2]
     }
-    const k = g.length
-    const line = `${Math.round((r / k) * 0.6 + 200 * 0.4)},${Math.round((gg / k) * 0.6 + 215 * 0.4)},${Math.round((bb / k) * 0.6 + 255 * 0.4)}`
+    const c = g.length
+    const line = `${Math.round((r / c) * 0.6 + 200 * 0.4)},${Math.round((gg / c) * 0.6 + 215 * 0.4)},${Math.round((bb / c) * 0.6 + 255 * 0.4)}`
     const old = prevF.get(fid)
     const same = old && old.sig === sig
     fleets.push({
@@ -836,5 +863,5 @@ function buildModel(
       pulseAt: old?.pulseAt ?? 0,
     })
   }
-  return { boats, cons, W, H, targets, fleets }
+  return { boats, cons, W, H, big: isBig, targets, fleets }
 }
