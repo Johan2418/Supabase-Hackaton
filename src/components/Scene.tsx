@@ -402,7 +402,7 @@ export default function Scene({ boats, constellations, getHour, myBoatId, select
             // 2 passes max: soft wide glow + crisp core
             for (let pass = 0; pass < 2; pass++) {
               const glow = pass === 0
-              const a = glow ? (0.16 + 0.3 * pulse) * vis : (0.55 + 0.4 * pulse) * vis
+              const a = glow ? (0.24 + 0.3 * pulse) * vis : (0.55 + 0.4 * pulse) * vis
               ctx.strokeStyle = glow ? `rgba(${f.line},${a})` : `rgba(235,242,255,${a})`
               ctx.lineWidth = glow ? (p.big ? 7 : 5) + pulse * 6 : (p.big ? 1.6 : 1.2) + pulse
               ctx.beginPath()
