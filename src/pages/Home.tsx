@@ -5,6 +5,7 @@ import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
 import ShineOverlay from '../effects/ShineOverlay'
+import FishingOverlay from '../effects/FishingOverlay'
 import { playHorn, unlockAudio } from '../effects/hornSound'
 import { supabase } from '../lib/supabase'
 import { isDay } from '../lib/sky'
@@ -112,7 +113,7 @@ export default function Home() {
     return () => window.removeEventListener('pointerdown', unlock)
   }, [])
 
-  const { online, send, sendShine } = useHarbor(myBoat?.id ?? null, (p) => {
+  const { online, send, sendShine, sendCatch } = useHarbor(myBoat?.id ?? null, (p) => {
     addEffect(p)
     if (p.kind === 'interest') refetch()
     if (myBoat && p.to_boat === myBoat.id) {
@@ -350,6 +351,20 @@ export default function Home() {
           ✨<br />
           Brillar
         </button>
+      )}
+      {step === 'sea' && myBoat && (
+        <FishingOverlay
+          boats={boats}
+          myBoatId={myBoat.id}
+          color={myBoat.color}
+          hidden={!!liveSelected}
+          onEmpty={() => showToast('El mar está tranquilo… aún no hay otros barcos 🌊')}
+          onCatch={(b) => {
+            setSelected(b)
+            showToast(`Pescaste a ${b.display_name} 🐟`)
+            sendCatch({ from_boat: myBoat.id, to_boat: b.id })
+          }}
+        />
       )}
       {toast && <div className="toast">{toast}</div>}
     </div>

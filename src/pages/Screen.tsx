@@ -5,6 +5,7 @@ import HarborFeed, { type FeedItem } from '../components/HarborFeed'
 import ArrivalOverlay from '../effects/ArrivalOverlay'
 import Finale from '../effects/Finale'
 import ShineOverlay from '../effects/ShineOverlay'
+import { onCatchHeard } from '../effects/FishingOverlay'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
@@ -43,6 +44,14 @@ export default function Screen() {
     [refetch],
   )
   const { online } = useHarbor(null, onEvent)
+  useEffect(
+    () =>
+      onCatchHeard((p) => {
+        const nameOf = (id: string) => boatsRef.current.find((b) => b.id === id)?.display_name ?? 'Un barco'
+        setFeed((prev) => [...prev.slice(-9), { id: ++feedId.current, text: `${nameOf(p.from_boat)} pescó la idea de ${nameOf(p.to_boat)}`, t0: Date.now(), kind: 'catch' }])
+      }),
+    [],
+  )
 
   useEffect(() => {
     QRCode.toDataURL(url, { margin: 1, width: 360, color: { dark: '#0b1530', light: '#ffffff' } })

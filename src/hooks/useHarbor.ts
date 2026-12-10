@@ -3,6 +3,7 @@ import type { RealtimeChannel } from '@supabase/supabase-js'
 import { supabase } from '../lib/supabase'
 import type { HarborEvent } from '../lib/types'
 import { emitHornHeard, emitShine, type ShinePayload } from '../effects/ShineOverlay'
+import { emitCatchHeard, type CatchPayload } from '../effects/FishingOverlay'
 
 function isHarborEvent(p: unknown): p is HarborEvent {
   if (!p || typeof p !== 'object') return false
@@ -34,6 +35,10 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
     })
     ch.on('broadcast', { event: 'interest' }, ({ payload }) => {
       if (isHarborEvent(payload)) onEventRef.current({ ...payload, kind: 'interest' })
+    })
+    ch.on('broadcast', { event: 'catch' }, ({ payload }) => {
+      const o = payload as Partial<CatchPayload> | null
+      if (o && typeof o.from_boat === 'string' && typeof o.to_boat === 'string') emitCatchHeard({ from_boat: o.from_boat, to_boat: o.to_boat })
     })
     ch.on('presence', { event: 'sync' }, () => {
       const state = ch.presenceState<{ boat_id?: string }>()
@@ -68,5 +73,11 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
     chRef.current?.send({ type: 'broadcast', event: 'shine', payload: p })
   }, [])
 
-  return { online, send, sendHorn: send, sendShine }
+  /** Broadcast a "fished an idea" event (`catch`). */
+  const sendCatch = useCallback((p: CatchPayload) => {
+    emitCatchHeard(p)
+    chRef.current?.send({ type: 'broadcast', event: 'catch', payload: p })
+  }, [])
+
+  return { online, send, sendHorn: send, sendShine, sendCatch }
 }

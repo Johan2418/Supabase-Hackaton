@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export type FeedItem = { id: number; text: string; t0: number; kind: 'horn' | 'wink' | 'interest' | 'constellation' }
+export type FeedItem = { id: number; text: string; t0: number; kind: 'horn' | 'wink' | 'interest' | 'constellation' | 'catch' }
 
 const LIFE_MS = 14000
 
@@ -21,7 +21,7 @@ export default function HarborFeed({ items }: { items: FeedItem[] }) {
         const opacity = age < 0.6 ? 1 : Math.max(0, 1 - (age - 0.6) / 0.4)
         return (
           <li key={i.id} className={`feed-item ${i.kind}`} style={{ opacity }}>
-            <span className="feed-icon">{i.kind === 'interest' ? '✨' : i.kind === 'wink' ? '✦' : i.kind === 'constellation' ? '🌌' : '📣'}</span>
+            <span className="feed-icon">{i.kind === 'interest' ? '✨' : i.kind === 'wink' ? '✦' : i.kind === 'constellation' ? '🌌' : i.kind === 'catch' ? '🎣' : '📣'}</span>
             {i.text}
           </li>
         )
