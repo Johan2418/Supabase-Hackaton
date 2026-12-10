@@ -4,6 +4,7 @@ import { supabase } from '../lib/supabase'
 import type { HarborEvent } from '../lib/types'
 import { emitHornHeard, emitShine, type ShinePayload } from '../effects/ShineOverlay'
 import { emitCatchHeard, type CatchPayload } from '../effects/FishingOverlay'
+import { emitMeteorEvent, type MeteorSend } from '../effects/MeteorGame'
 
 function isHarborEvent(p: unknown): p is HarborEvent {
   if (!p || typeof p !== 'object') return false
@@ -40,6 +41,9 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
       const o = payload as Partial<CatchPayload> | null
       if (o && typeof o.from_boat === 'string' && typeof o.to_boat === 'string') emitCatchHeard({ from_boat: o.from_boat, to_boat: o.to_boat })
     })
+    for (const ev of ['meteor', 'meteor_catch', 'meteor_won'] as const) {
+      ch.on('broadcast', { event: ev }, ({ payload }) => emitMeteorEvent(ev, payload))
+    }
     ch.on('presence', { event: 'sync' }, () => {
       const state = ch.presenceState<{ boat_id?: string }>()
       let n = 0
@@ -79,5 +83,11 @@ export function useHarbor(myBoatId: string | null, onEvent: (p: HarborEvent) => 
     chRef.current?.send({ type: 'broadcast', event: 'catch', payload: p })
   }, [])
 
-  return { online, send, sendHorn: send, sendShine, sendCatch }
+  /** Meteor game events; self:false so we echo locally too. */
+  const sendMeteor = useCallback<MeteorSend>((event, payload) => {
+    emitMeteorEvent(event, payload)
+    chRef.current?.send({ type: 'broadcast', event, payload })
+  }, [])
+
+  return { online, send, sendHorn: send, sendShine, sendCatch, sendMeteor }
 }

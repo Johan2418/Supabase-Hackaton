@@ -5,6 +5,7 @@ import HarborFeed, { type FeedItem } from '../components/HarborFeed'
 import ArrivalOverlay from '../effects/ArrivalOverlay'
 import Finale from '../effects/Finale'
 import ShineOverlay from '../effects/ShineOverlay'
+import MeteorGame, { onMeteorWon } from '../effects/MeteorGame'
 import { onCatchHeard } from '../effects/FishingOverlay'
 import { useBoats } from '../hooks/useBoats'
 import { useSky } from '../hooks/useSky'
@@ -43,7 +44,15 @@ export default function Screen() {
     },
     [refetch],
   )
-  const { online } = useHarbor(null, onEvent)
+  const { online, sendMeteor } = useHarbor(null, onEvent)
+  const nameOfBoat = useCallback((id: string) => boatsRef.current.find((b) => b.id === id)?.display_name ?? 'Un barco', [])
+  useEffect(
+    () =>
+      onMeteorWon((p) => {
+        setFeed((prev) => [...prev.slice(-9), { id: ++feedId.current, text: `${nameOfBoat(p.boat_id)} atrapó la estrella fugaz`, t0: Date.now(), kind: 'meteor' }])
+      }),
+    [nameOfBoat],
+  )
   useEffect(
     () =>
       onCatchHeard((p) => {
@@ -105,6 +114,7 @@ export default function Screen() {
       </div>
       <HarborFeed items={feed} />
       <ShineOverlay big />
+      <MeteorGame host getHour={getHour} nameOf={nameOfBoat} send={sendMeteor} />
       <ArrivalOverlay boats={boats} />
       <div className="screen-stats">
         <div>

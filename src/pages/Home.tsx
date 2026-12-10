@@ -6,6 +6,7 @@ import { useSky } from '../hooks/useSky'
 import { useHarbor } from '../hooks/useHarbor'
 import ShineOverlay from '../effects/ShineOverlay'
 import FishingOverlay from '../effects/FishingOverlay'
+import MeteorGame from '../effects/MeteorGame'
 import { playHorn, unlockAudio } from '../effects/hornSound'
 import { supabase } from '../lib/supabase'
 import { isDay } from '../lib/sky'
@@ -113,7 +114,7 @@ export default function Home() {
     return () => window.removeEventListener('pointerdown', unlock)
   }, [])
 
-  const { online, send, sendShine, sendCatch } = useHarbor(myBoat?.id ?? null, (p) => {
+  const { online, send, sendShine, sendCatch, sendMeteor } = useHarbor(myBoat?.id ?? null, (p) => {
     addEffect(p)
     if (p.kind === 'interest') refetch()
     if (myBoat && p.to_boat === myBoat.id) {
@@ -324,6 +325,13 @@ export default function Home() {
       )}
 
       <ShineOverlay />
+      <MeteorGame
+        myBoatId={step === 'sea' ? myBoat?.id ?? null : null}
+        getHour={getHour}
+        nameOf={(id) => boats.find((b) => b.id === id)?.display_name ?? 'Un barco'}
+        send={sendMeteor}
+        onToast={showToast}
+      />
       {step === 'sea' && myBoat && !liveSelected && (
         <button
           type="button"
